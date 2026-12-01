@@ -47,7 +47,11 @@
       }
     } catch (_) { regionSelect.value = 'kr'; }
   }
+  function syncRegion() {
+    regionSelect.value = window.NyankoEventRegion?.read(regionSelect.value) ?? regionSelect.value;
+  }
   restoreSettings();
+  syncRegion();
 
   let tooltipOwner = null;
   const badgeUnits = {캠: [129, 200, 131, 144, 237, 238, 239], 지: [443, 444, 445, 446, 447]};
@@ -639,7 +643,11 @@
     else selectedTypes.delete(input.dataset.gachaType);
     saveRegion();
   });
-  regionSelect.addEventListener('change', () => { saveRegion(); void refresh(); });
+  regionSelect.addEventListener('change', () => {
+    window.NyankoEventRegion?.set(regionSelect.value);
+    saveRegion();
+    void refresh();
+  });
   document.getElementById('previousMonth').addEventListener('click', () => changeMonth(-1));
   document.getElementById('nextMonth').addEventListener('click', () => changeMonth(1));
   document.getElementById('calendarToday').addEventListener('click', () => selectDate(today()));
@@ -647,10 +655,14 @@
   settings.addEventListener('toggle', () => { document.getElementById('eventSettingsToggleLabel').textContent = settings.open ? '접기' : '펼치기'; });
   document.getElementById('eventSettingsReset').addEventListener('click', event => {
     event.preventDefault(); event.stopPropagation(); regionSelect.value = 'kr'; selectedBadges.clear();
+    window.NyankoEventRegion?.set('kr');
     selectedTypes.clear(); for (const type of ['rare', 'normal', 'event']) selectedTypes.add(type);
-    excludeSpecial = true; saveRegion();
+    excludeSpecial = true; saveRegion(); void refresh();
   });
-  window.addEventListener('storage', event => { if (event.key === SETTINGS_KEY || event.key === null) { restoreSettings(); render(); void refresh(); } });
+  function syncSavedSettings() { restoreSettings(); syncRegion(); render(); void refresh(); }
+  window.addEventListener('storage', event => {
+    if (event.key === SETTINGS_KEY || event.key === window.NyankoEventRegion?.key || event.key === null) syncSavedSettings();
+  });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
   document.addEventListener('pointerdown', event => { if (!event.target.closest('.gacha-badge, .nyancombo-member')) hideTooltip(); });
   window.addEventListener('resize', hideTooltip);
@@ -728,7 +740,7 @@
   }
   setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
-  window.addEventListener('pageshow', () => { void refresh(); });
+  window.addEventListener('pageshow', syncSavedSettings);
   render();
   void load();
 })();

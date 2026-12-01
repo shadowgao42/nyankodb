@@ -49,11 +49,27 @@
     const row=el('div','owned-level-row'),caption=el('label','',label);caption.htmlFor=id;
     const input=numberInput(id,label,value,min,max,()=>{});row.append(caption,input);root.append(row);return input;
   }
+  const unitPlusLimits=window.NyankoPlusLimits;
+  const plusEditionLabels={kr:'한국판',jp:'일본판'};
+  function profilePlusRegion(unit,caps){
+    if(unit?.plusRegion==='kr'||unit?.plusRegion==='jp')return unit.plusRegion;
+    return unit?.plus>caps.kr&&unit.plus<=caps.jp?'jp':'kr';
+  }
+  function unitPlusRegion(unit,caps){
+    const saved=profilePlusRegion(unit,caps);
+    if(unit.plusRegion||saved==='jp')return saved;
+    const browser=unitPlusLimits.getRegion(unit.id);
+    return (unit.plus||0)<=caps[browser]?browser:saved;
+  }
   function unitOptions(){
     return window.NyankoUnitGuide.units(catalog);
   }
   function unitEditor(unit,adding=false){
     const definition=unitOptions().find(entry=>entry.id===unit.id),original=savedAccount.units.find(entry=>entry.id===unit.id),limits=metadata.unitLimits[String(unit.id)];
+    const caps=unitPlusLimits?.limitsFor(unit.id);
+    const previousRegion=caps&&profilePlusRegion(original,caps);
+    let plusRegion=caps&&unitPlusRegion(unit,caps);
+    const allowedPlus=()=>caps?(plusRegion===previousRegion?Math.max(caps[plusRegion],original?.plus||0):caps[plusRegion]):Math.max(limits.maxPlus,original?.plus||0);
     let base,plus,form=unitForm(unit),unlocked=unitUnlockedForm(unit);
     showEditor(definition.name,root=>{
       const head=el('div','editor-unit-heading'),preview=el('div','editor-unit-preview'),forms=catalog.entries.filter(entry=>entry.id===unit.id).sort((a,b)=>a.form-b.form),selected=forms.find(entry=>entry.form===form)||definition,icon=image('../'+selected.icon.replace(/^\.\.\//,''),104,79),settings=el('div','editor-unit-form-settings');
@@ -70,11 +86,27 @@
       }
       const controls=el('div','owned-level-controls');root.append(controls);
       base=editorNumber(controls,'editorUnitLevel','기본 레벨',unit.level,1,Math.max(limits.maxBase,original?.level||1));
-      plus=editorNumber(controls,'editorUnitPlus','+ 레벨',unit.plus,0,Math.max(limits.maxPlus,original?.plus||0));
+      plus=editorNumber(controls,'editorUnitPlus','+ 레벨',unit.plus,0,allowedPlus());
+      if(caps){
+        const row=el('div','owned-level-row'),caption=el('span','editor-unit-form-label'),buttons=el('div','tabs editor-unit-forms');
+        buttons.id='editorUnitPlusRegion';buttons.setAttribute('role','group');buttons.setAttribute('aria-label','플러스 레벨 기준');
+        function refreshPlusLimit(){
+          caption.textContent=`최대 +${caps[plusRegion]}`;
+          plus.max=allowedPlus();
+          for(const button of buttons.children)button.setAttribute('aria-pressed',String(button.dataset.region===plusRegion));
+        }
+        for(const [region,label] of Object.entries(plusEditionLabels)){
+          const button=el('button','',label);button.type='button';button.dataset.region=region;
+          button.addEventListener('click',()=>{plusRegion=region;refreshPlusLimit();});
+          buttons.append(button);
+        }
+        refreshPlusLimit();row.append(caption,buttons);controls.append(row);
+      }
       if(adding){const back=el('button','action','다른 캐릭터');back.type='button';back.addEventListener('click',addUnitEditor);root.append(back);}
     },()=>{
       if(adding&&account.units.some(value=>value.id===unit.id))throw new Error('이미 보유한 캐릭터입니다.');
       unit.level=Number(base.value);unit.plus=Number(plus.value);unit.unlockedForm=unlocked;unit.highestForm=unlocked;unit.displayForm=form;
+      if(caps)unit.plusRegion=plusRegion;
       if(adding)account.units.push(unit);renderUnits();editorFocus=`.owned-entry[data-unit-id="${unit.id}"] .nyancombo-member`;
     },adding&&!$('showUnownedUnits').checked?'#addOwnedUnit':`.owned-entry[data-unit-id="${unit.id}"] .nyancombo-member`);
   }
@@ -199,7 +231,7 @@
       const controls=[...dialog.querySelectorAll('input,button,select,textarea,a[href],[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length),first=controls[0],last=controls.at(-1);
       if(!first){event.preventDefault();dialog.focus();}else if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog)){event.preventDefault();last.focus();}else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===dialog)){event.preventDefault();first.focus();}
     },true);
-    dialog.addEventListener('close',()=>{editorController?.abort();editorController=null;$('accountTooltip').hidden=true;document.body.append($('accountTooltip'));editorSequence++;editorApply=null;$('editorContent').replaceChildren();(document.querySelector(editorFocus)||$('editAccount')).focus({preventScroll:true});});
+    dialog.addEventListener('close',()=>{if(dialog.open)return;editorController?.abort();editorController=null;$('accountTooltip').hidden=true;document.body.append($('accountTooltip'));editorSequence++;editorApply=null;$('editorContent').replaceChildren();(document.querySelector(editorFocus)||$('editAccount')).focus({preventScroll:true});});
   }
 
   function renderUnits(){
@@ -216,7 +248,15 @@
       const selected=missing?all[0]:all.find(entry=>entry.form===unitForm(unit,all)),rarity=all[0].rarity;
       if(!groups.has(rarity))groups.set(rarity,el('div','nyancombo-members'));
       const entry=el('div','owned-entry'),link=el(editing?'button':'a','nyancombo-member'),frame=el(editing?'span':'div','nyancombo-member-image');entry.dataset.unitId=unit.id;entry.dataset.owned=String(!missing);entry.dataset.form=selected.form;
-      frame.append(image('../'+selected.icon.replace(/^\.\.\//,''),104,79));link.append(frame);if(!editing)link.href=`../unit/unit${String(unit.id).padStart(3,'0')}.html?form=${selected.form}`+(missing?'':`&level=${unit.level}&plus=${unit.plus}`);link.dataset.tooltip=selected.name;link.setAttribute('aria-label',`${selected.name} · ${selected.form}단${missing?' · 미보유':''}`);
+      frame.append(image('../'+selected.icon.replace(/^\.\.\//,''),104,79));link.append(frame);if(!editing){
+        const params=new URLSearchParams({form:selected.form});
+        if(!missing){
+          params.set('level',unit.level);params.set('plus',unit.plus);
+          const caps=unitPlusLimits?.limitsFor(unit.id);
+          if(caps)params.set('plusRegion',unitPlusRegion(unit,caps));
+        }
+        link.href=`../unit/unit${String(unit.id).padStart(3,'0')}.html?${params}`;
+      }link.dataset.tooltip=selected.name;link.setAttribute('aria-label',`${selected.name} · ${selected.form}단${missing?' · 미보유':''}`);
       entry.append(link,el('p','owned-level',missing?'미보유':`Lv.${unit.level}${unit.plus?'+'+unit.plus:''}`));if(editing){link.type='button';link.addEventListener('click',()=>missing?unitEditor(clone(savedAccount.units.find(value=>value.id===unit.id)||{id:unit.id,level:1,plus:0,highestForm:1,raw:{currentForm:0,unlockedForms:0,fourthForm:0},talents:[]}),true):unitEditor(unit));}groups.get(rarity).append(entry);
     }
     root.classList.add('required-unit-groups');
@@ -395,7 +435,14 @@
     dialog.addEventListener('close',()=>{($('saveAccount').disabled?$('editAccount'):$('saveAccount')).focus();});
     $('saveYes').addEventListener('click',async()=>{
       if(saving)return;saving=true;updateActions();dialog.focus();status('saveError','');
-      try{const result=await api('/api/account/save',{revision,units:account.units.map(unit=>({id:unit.id,level:unit.level,plus:unit.plus,form:unitForm(unit),unlockedForm:unitUnlockedForm(unit)})),treasures:account.treasures,passives:account.passives.map(({id,level,plus})=>({id,level,plus})),...editPatches()});savedAccount=clone(result.account);editing=false;renderAccount(clone(savedAccount),result.revision);dialog.close();status('editStatus','저장했습니다.');}
+      try{
+        const units=account.units.map(unit=>({id:unit.id,level:unit.level,plus:unit.plus,form:unitForm(unit),unlockedForm:unitUnlockedForm(unit),
+          ...(unit.plusRegion&&unitPlusLimits?.limitsFor(unit.id)?{plusRegion:unit.plusRegion}:{})}));
+        const result=await api('/api/account/save',{revision,units,treasures:account.treasures,passives:account.passives.map(({id,level,plus})=>({id,level,plus})),...editPatches()});
+        const before=new Map(savedAccount.units.map(unit=>[unit.id,unit.plusRegion]));
+        for(const unit of result.account.units)if(unit.plusRegion&&unit.plusRegion!==before.get(unit.id))unitPlusLimits?.setRegion(unit.id,unit.plusRegion);
+        savedAccount=clone(result.account);editing=false;renderAccount(clone(savedAccount),result.revision);dialog.close();status('editStatus','저장했습니다.');
+      }
       catch(error){status('saveError',error.message,true);if(error.status===401)location.assign('login.html');}
       finally{saving=false;updateActions();}
     });

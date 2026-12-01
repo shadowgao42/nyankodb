@@ -1,4 +1,40 @@
-/* Only the host boundary changes; the original page owns all schedule state. */
+/* The event views share a region, while each view owns its filters. */
+(() => {
+  'use strict';
+  const key = 'nyanko-db:event-region:v1';
+  const legacyKeys = {
+    gacha: ['nyanko-db:gacha-test-settings:v1'],
+    stage: ['nyanko-db:event-settings:v2', 'nyanko-db:event-settings:v1'],
+    sale: ['nyanko-db:sale-settings:v1'],
+    mission: ['nyanko-db:mission-settings:v1'],
+  };
+  const valid = value => value === 'kr' || value === 'jp';
+  function set(region) {
+    if (!valid(region)) return;
+    try { localStorage.setItem(key, region); } catch (_) { /* Storage is optional. */ }
+  }
+  function read(fallback) {
+    try {
+      const saved = localStorage.getItem(key);
+      if (valid(saved)) return saved;
+      let region = valid(fallback) ? fallback : 'kr';
+      if (window.frameElement?.classList.contains('event-view-frame')) {
+        const view = window.parent.location.hash.slice(1);
+        const keys = Object.hasOwn(legacyKeys, view) ? legacyKeys[view] : legacyKeys.gacha;
+        const settings = keys.map(name => localStorage.getItem(name)).find(value => value !== null);
+        try { region = JSON.parse(settings)?.region === 'jp' ? 'jp' : 'kr'; }
+        catch (_) { region = 'kr'; }
+      }
+      set(region);
+      return region;
+    } catch (_) {
+      return valid(fallback) ? fallback : 'kr';
+    }
+  }
+  window.NyankoEventRegion = { key, read, set };
+})();
+
+/* Keep embedded rendering separate from schedule settings. */
 (() => {
   'use strict';
   if (window.parent === window) return;

@@ -88,7 +88,13 @@
       const chapters=item.chapters.map((slots,c)=>slots.map(slot=>profile.treasures[family.saveIndices[c]]?.[slot.resourceIndex]));
       if(chapters.every(slots=>slots.every(q=>validNumber(q)&&q<=3)))treasures[item.calculatorKey]=chapters;
     }
-    for(const u of profile.units)if(validNumber(u.id)&&validNumber(u.level,1)&&validNumber(u.plus))units[String(u.id)]={baseLevel:u.level,plusLevel:u.plus};
+    for(const unit of profile.units){
+      if(!validNumber(unit.id)||!validNumber(unit.level,1)||!validNumber(unit.plus))continue;
+      const caps=metadata.unitLimits?.[String(unit.id)]?.maxPlusByRegion;
+      const explicit=unit.plusRegion==='kr'||unit.plusRegion==='jp';
+      const region=caps?(explicit?unit.plusRegion:caps.kr<unit.plus&&unit.plus<=caps.jp?'jp':null):null;
+      units[String(unit.id)]={baseLevel:unit.level,plusLevel:unit.plus,...(region?{plusRegion:region}:{})};
+    }
     for(const[name,id]of[['research',6],['accounting',7],['study',8]]){
       const p=profile.passives?.find(p=>p.id===id);if(p&&validNumber(p.level,1)&&validNumber(p.plus))passives[name]={baseLevel:p.level,plusLevel:p.plus};
     }
@@ -157,8 +163,16 @@
     apply(profile,metadata){
       const v=create(profile,metadata),keys=[key,unitKey,enemyKey,stageKey];
       const id=currentUnit();if(id!==undefined)keys.push(`nyanko-db:unit:${Number(id)}:display-state:v1`);
+      const regions=window.NyankoPlusLimits;
+      if(regions)keys.push(regions.storageKey);
       const before=keys.map(k=>[k,localStorage.getItem(k)]);
-      try{prime(v);localStorage.setItem(key,JSON.stringify(v));refresh(v);seenGeneration=v.generation;window.dispatchEvent(new Event('nyanko-account-defaults-changed'));}
+      try{
+        prime(v);
+        if(regions)for(const [unitId,levels] of Object.entries(v.units)){
+          if(levels.plusRegion)regions.setRegion(Number(unitId),levels.plusRegion);
+        }
+        localStorage.setItem(key,JSON.stringify(v));refresh(v);seenGeneration=v.generation;window.dispatchEvent(new Event('nyanko-account-defaults-changed'));
+      }
       catch(error){
         // A failed storage write must not leave a newly enabled snapshot behind.
         for(const[k]of before)try{localStorage.removeItem(k);}catch(_){}

@@ -385,7 +385,7 @@ def validate_edits(profile, data, metadata):
     expected = {u['id']: u for u in profile['units']}
     seen = set()
     for u in units:
-        if not isinstance(u, dict) or set(u) not in ({'id','level','plus'}, {'id','level','plus','form'}, {'id','level','plus','form','unlockedForm'}) or type(u['id']) is not int or u['id'] not in available or u['id'] in seen:
+        if not isinstance(u, dict) or set(u) - {'plusRegion'} not in ({'id','level','plus'}, {'id','level','plus','form'}, {'id','level','plus','form','unlockedForm'}) or type(u['id']) is not int or u['id'] not in available or u['id'] in seen:
             raise PublicError('캐릭터 정보를 확인해 주세요.')
         if 'form' in u and (type(u['form']) is not int or u['form'] not in forms[u['id']]):
             raise PublicError('존재하는 캐릭터 형태를 선택해 주세요.')
@@ -395,7 +395,21 @@ def validate_edits(profile, data, metadata):
         limits = metadata['unitLimits'].get(str(u['id']))
         if not limits:
             raise PublicError('지원하는 캐릭터인지 확인해 주세요.')
-        for field, maximum in [('level', max(limits['maxBase'], expected.get(u['id'],{}).get('level',1))), ('plus', max(limits['maxPlus'], expected.get(u['id'],{}).get('plus',0)))]:
+        previous = expected.get(u['id'], {})
+        previous_plus = previous.get('plus', 0)
+        regional_caps = limits.get('maxPlusByRegion')
+        previous_region = previous.get('plusRegion')
+        if previous_region not in ('kr', 'jp'):
+            previous_region = 'jp' if regional_caps and regional_caps['kr'] < previous_plus <= regional_caps['jp'] else 'kr'
+        region = u.get('plusRegion', previous_region)
+        if 'plusRegion' in u and (not regional_caps or region not in ('kr', 'jp')):
+            raise PublicError('플러스 레벨의 기준판을 확인해 주세요.')
+        plus_max = regional_caps[region] if regional_caps else limits['maxPlus']
+        # Preserve levels already recorded in the same context. An explicit
+        # switch to another edition must satisfy that edition's own cap.
+        if region == previous_region:
+            plus_max = max(plus_max, previous_plus)
+        for field, maximum in [('level', max(limits['maxBase'], previous.get('level', 1))), ('plus', plus_max)]:
             if type(u[field]) is not int or not (1 if field == 'level' else 0) <= u[field] <= maximum:
                 raise PublicError('캐릭터 레벨 범위를 확인해 주세요.')
     removed = data.get('removedUnitIds', [])
@@ -410,6 +424,8 @@ def validate_edits(profile, data, metadata):
     for u in result['units']:
         new = next(value for value in units if value['id'] == u['id'])
         u.update(level=new['level'], plus=new['plus'])
+        if 'plusRegion' in new:
+            u['plusRegion'] = new['plusRegion']
         if 'form' in new:
             u['displayForm'] = new['form']
         raw = u.get('raw', {})

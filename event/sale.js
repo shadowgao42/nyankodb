@@ -59,6 +59,7 @@
       selectedKinds = new Set(Array.isArray(value.kinds) ? value.kinds.filter(k => Object.hasOwn(kinds, k)) : Object.keys(kinds));
       worldChapter3Cleared = missionView && value.worldChapter3Cleared !== false;
     } catch (_) { regionSelect.value = 'kr'; selectedKinds = new Set(Object.keys(kinds)); worldChapter3Cleared = missionView; }
+    regionSelect.value = window.NyankoEventRegion?.read(regionSelect.value) ?? regionSelect.value;
   }
   function save() {
     try { localStorage.setItem(SETTINGS, JSON.stringify({region:regionSelect.value, kinds:[...selectedKinds], ...(missionView ? {worldChapter3Cleared} : {})})); } catch (_) { /* Keep usable without storage. */ }
@@ -520,19 +521,29 @@
     }
   }
   restore();
-  regionSelect.addEventListener('change', () => { save(); render(); void refresh(); });
+  regionSelect.addEventListener('change', () => {
+    window.NyankoEventRegion?.set(regionSelect.value);
+    save(); render(); void refresh();
+  });
   missionProgress?.addEventListener('change', () => { worldChapter3Cleared = missionProgress.checked; save(); render(true); });
   for (const input of document.querySelectorAll('input[data-sale-kind]')) input.addEventListener('change', () => {
     if (input.checked) selectedKinds.add(input.dataset.saleKind); else selectedKinds.delete(input.dataset.saleKind);
     save(); render();
   });
   settings.addEventListener('toggle', () => { document.getElementById('eventSettingsToggleLabel').textContent = settings.open ? '접기' : '펼치기'; });
-  reset.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); regionSelect.value = 'kr'; selectedKinds = new Set(Object.keys(kinds)); worldChapter3Cleared = missionView; expandedMissionGroups.clear(); save(); render(); });
+  reset.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation(); regionSelect.value = 'kr'; selectedKinds = new Set(Object.keys(kinds)); worldChapter3Cleared = missionView; expandedMissionGroups.clear();
+    window.NyankoEventRegion?.set('kr');
+    save(); render(); void refresh();
+  });
   document.getElementById('previousMonth').addEventListener('click', () => changeMonth(-1));
   document.getElementById('nextMonth').addEventListener('click', () => changeMonth(1));
   document.getElementById('calendarToday').addEventListener('click', () => selectDate(today()));
-  window.addEventListener('storage', e => { if (e.key === SETTINGS || e.key === null) { restore(); render(); } });
-  window.addEventListener('pageshow', () => { void refresh(); });
+  function syncSavedSettings() { restore(); render(); void refresh(); }
+  window.addEventListener('storage', e => {
+    if (e.key === SETTINGS || e.key === window.NyankoEventRegion?.key || e.key === null) syncSavedSettings();
+  });
+  window.addEventListener('pageshow', syncSavedSettings);
   window.addEventListener('resize', hideTooltip);
   window.addEventListener('resize', () => hideMissionStageHelp());
   window.addEventListener('scroll', hideMovedMissionStageHelp, {passive:true});

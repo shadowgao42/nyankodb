@@ -75,6 +75,7 @@
         for (const family of ["M", "B", "EX", "T", "G"]) next.calendar[stageCategoryName(`${family}000`)] = false;
       }
     } catch (_) { /* Use defaults when browser storage is unavailable or invalid. */ }
+    next.region = window.NyankoEventRegion?.read(next.region) ?? next.region;
     return next;
   }
   let displaySettings = readDisplaySettings();
@@ -132,6 +133,7 @@
       event.preventDefault();
       event.stopPropagation();
       displaySettings = defaultDisplaySettings();
+      window.NyankoEventRegion?.set(displaySettings.region);
       saveDisplaySettings();
       applyDisplaySettings();
     });
@@ -591,6 +593,7 @@
   calendarDurationComparison.addEventListener("change", updateDurationFilter);
   eventRegion.addEventListener("change", () => {
     displaySettings.region = eventRegion.value === "jp" ? "jp" : "kr";
+    window.NyankoEventRegion?.set(displaySettings.region);
     saveDisplaySettings();
     applyDisplaySettings();
   });
@@ -695,6 +698,8 @@
     displaySettings = readDisplaySettings();
     applyDisplaySettings();
   }
-  window.addEventListener("storage", event => { if (event.key === SETTINGS_KEY || event.key === null) restoreDisplaySettings(); });
+  window.addEventListener("storage", event => {
+    if (event.key === SETTINGS_KEY || event.key === window.NyankoEventRegion?.key || event.key === null) restoreDisplaySettings();
+  });
   window.addEventListener("pageshow", () => { restoreDisplaySettings(); void refresh(); });
 })();
