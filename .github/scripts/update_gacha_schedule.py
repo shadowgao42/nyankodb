@@ -212,7 +212,9 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict) 
                     image = gid if image < 0 else image
                     filename = f"gatya_n_btn{image:02}.png" if kind == "N" else f"gatya_e_bnr{image:02}.png"
                     event.update(rewards=rewards, specialRewards=specials, specialSource=special_source,
-                        specialSlotPercent=unassigned, banner=catalog["banners"].get(filename))
+                        specialSlotPercent=unassigned, banner=option.get("banner") or catalog["banners"].get(filename))
+                    if kind == "E" and "ItemID_Ticket" in option:
+                        event["ticketItemId"] = int(option["ItemID_Ticket"])
             except (KeyError, IndexError, ValueError):
                 # Keep the official schedule even when local pool metadata lags.
                 # Never publish partially calculated per-reward probabilities.
