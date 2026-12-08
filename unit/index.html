@@ -1858,7 +1858,7 @@
       renderFilterGroup(rarities, "rarity");
       renderFilterGroup(traits.filter((trait) => !["witch", "eva"].includes(trait.key)), "trait");
       renderFilterGroup(sections.effect, "effect");
-      renderFilterGroup(sections.ability, "ability");
+      renderFilterGroup(sections.ability.filter((item) => item.key !== "combo_unlock"), "ability");
       renderFilterGroup(sections.immunity, "immunity");
       renderFilterGroup(sections.resistance, "resistance");
       renderFilterGroup(sections.attack
