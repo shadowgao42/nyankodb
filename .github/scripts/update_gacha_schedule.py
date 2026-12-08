@@ -177,7 +177,13 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict) 
                     display_names[str(gid)] = display_name
                 else:
                     event["type"] = "normal" if kind == "N" else "event"
-                    pool_entries = [("unit", cid, local["units"][str(cid)]["rarity"]) for cid in pools[0]]
+                    # A capsule can assign its units to a different probability slot
+                    # than their rarity in the unit catalog.
+                    unit_slots = option.get("unitProbabilitySlots", {})
+                    pool_entries = [
+                        ("unit", cid, unit_slots.get(str(cid), local["units"][str(cid)]["rarity"]))
+                        for cid in pools[0]
+                    ]
                     for index, pool in enumerate(pools[1:], 1):
                         for raw_id in pool:
                             item_id = raw_id + 60 if index == 1 else raw_id
