@@ -3693,20 +3693,6 @@
 </style>
 <script src="nyancombo-data.js"></script>
 <script src="nyancombo-catalog.js"></script>
-  <style>
-    .plus-region-summary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-      gap: 8px;
-      max-width: 100%;
-      margin-left: auto;
-    }
-    .plus-region-summary .max-level { white-space: nowrap; }
-    .plus-region-summary .time-toggle button { -webkit-tap-highlight-color: transparent; }
-  </style>
-  <script src="../unit/unit-plus-regions.js"></script>
 </head>
 <body>
   <main class="page">
@@ -9552,7 +9538,6 @@
     }
 
     let restoredLevelState = null;
-    let regionalPlusCalculator = null;
 
     function restoreViewState() {
       let restoredForm = unitData.initialForm;
@@ -9568,7 +9553,6 @@
           restoredLevelState = {
             baseLevel: savedLevels.baseLevel,
             plusLevel: savedLevels.plusLevel,
-            plusRegion: savedLevels.plusRegion,
           };
         }
 
@@ -9762,8 +9746,7 @@
             form: currentData.form,
             levels: {
               baseLevel: Number(baseLevelNumber.value),
-              plusLevel: regionalPlusCalculator?.requested(plusLevelNumber.value)
-                ?? Number(plusLevelNumber.value),
+              plusLevel: Number(plusLevelNumber.value),
             },
             treasures,
             passives: {
@@ -11053,10 +11036,6 @@
     restoreDistanceUnitSettings();
     const restoredForm = restoreViewState();
     const requestedLevels = requestedLevelsFromLocation();
-    regionalPlusCalculator = window.NyankoPlusLimits?.mountCalculator({
-      unitData, currentForm: () => currentData, updateStats, fixedPreset,
-      requestedLevels, savedLevels: restoredLevelState,
-    });
     syncHighlightSettingsControls();
     renderComboSettings();
     renderTreasureSettings();

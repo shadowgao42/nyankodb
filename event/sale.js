@@ -166,7 +166,13 @@
       ]],
       ['냥코탑', [9000,9028,9222,9305,9379,9467]]
     ].flatMap(([title,ids]) => ids.map(id => [id,title])));
-    const explicitTitle = member => seriesTitles.get(member.id) || member.name.match(/【([^】]+)】/)?.[1].trim() || '';
+    const explicitTitle = member => {
+      if (member.id >= 9812 && member.id <= 9847) {
+        const anniversary = member.name.match(/^13\.5주년 특별 임무(?:【[^】]+】)?/);
+        if (anniversary) return anniversary[0];
+      }
+      return seriesTitles.get(member.id) || member.name.match(/【([^】]+)】/)?.[1].trim() || '';
+    };
     const groups = new Map();
     for (const event of events) {
       // These native unlock conditions switch at the world chapter 3 Moon clear.

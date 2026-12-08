@@ -290,9 +290,27 @@
         render();
       });
     }
+    const localizedStageLocations = new Set(["ND037","SR029","A080","S428","S430","S431","S432","R039","S417"]);
+    const stageLabels = new Map((window.NYANKODB_SEARCH_CATALOG?.entries || [])
+      .filter(entry => entry.kind === "stage" && localizedStageLocations.has(entry.href?.split("/")[1]))
+      .map(entry => [entry.href, entry]));
+    function localizeStageLabel(entry) {
+      const detail = stageLabels.get(entry.href);
+      if (!detail || detail.id !== entry.id) return entry;
+      const map = stageLabels.get(`stage/${entry.locationId}/index.html`)?.name;
+      if (!map) return entry;
+      const suffix = ` (${map})`;
+      const name = detail.name.endsWith(suffix) ? detail.name.slice(0, -suffix.length) : detail.name;
+      return { ...entry, name, mapName: map };
+    }
     function replaceData(data) {
-      directOrdered = [...data.stages].sort(defaultCompare);
-      combinedOrdered = [...(data.combinedStages || data.stages)].sort(defaultCompare);
+      const added = window.NYANKODB_SEARCH_CATALOG?.stageSourceAdditions?.items?.[data.itemId];
+      const mergeRows = (rows, additions = []) => {
+        const existing = new Set(rows.map(rowKey));
+        return [...rows, ...additions.filter(row => !existing.has(rowKey(row)))].map(localizeStageLabel).sort(defaultCompare);
+      };
+      directOrdered = mergeRows(data.stages, added?.direct);
+      combinedOrdered = mergeRows(data.combinedStages || data.stages, added?.combined);
       defaultRank = new Map([...directOrdered, ...combinedOrdered].map((entry, index) => [entry, index]));
       rows.clear();
       render();

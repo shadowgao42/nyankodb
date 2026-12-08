@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const limits = {"82":{"kr":10,"jp":0},"213":{"kr":35,"jp":40},"474":{"kr":20,"jp":30},"475":{"kr":20,"jp":30},"476":{"kr":20,"jp":30},"477":{"kr":20,"jp":30},"557":{"kr":20,"jp":30},"831":{"kr":20,"jp":25}};
+  const limits = {"82":{"kr":10,"jp":0},"474":{"kr":20,"jp":30},"475":{"kr":20,"jp":30},"476":{"kr":20,"jp":30},"477":{"kr":20,"jp":30},"557":{"kr":20,"jp":30}};
   const storageKey = "nyanko-db:unit-plus-regions:v1";
   const changeEvent = "nyanko-unit-plus-region-change";
   const unsavedRegions = new Map();

@@ -18,7 +18,7 @@
   // Center that part vertically when it fits; otherwise show the scene from
   // its top. Horizontal centering and the ordinary cover scale stay intact.
   const topTowerPart = { centerY: 409.5 / 10310, height: 659 / 10310 };
-  const towerParts = { map019: topTowerPart, map032: topTowerPart, map046: topTowerPart };
+  const towerParts = { map019: topTowerPart, map032: topTowerPart, map046: topTowerPart, map051: { centerY: 425 / 6107, height: 690 / 6107 } };
   let index = 0;
   const image = new Image();
   function alignTowerPart() {

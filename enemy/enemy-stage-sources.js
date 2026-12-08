@@ -9,7 +9,8 @@
       results: document.getElementById("enemyStagesList"),
       status: document.getElementById("enemyStagesCount"),
       scroll: document.getElementById("enemyStagesScroll"),
-      allowedStageHrefs: data.stages.map(stage => stage.href),
+      allowedStageHrefs: [...new Set([...data.stages.map(stage => stage.href),
+        ...(window.NYANKODB_SEARCH_CATALOG?.stageSourceAdditions?.enemies?.[data.enemyId] || [])])],
       idPrefix: "enemyAppearance",
     });
   }
