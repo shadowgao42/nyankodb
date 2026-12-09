@@ -248,7 +248,7 @@
           <svg class="gnb-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.5 15.5 5 5"></path></svg>
           <input type="search" autocomplete="off" spellcheck="false"
             aria-label="검색할 이름 또는 ID">
-          <div class="unit-search-results gnb-search-results" role="listbox" aria-label="유닛 이름 검색 결과" hidden></div>
+          <div class="unit-search-results gnb-search-results" role="listbox" aria-label="통합 검색 결과" hidden></div>
         </div>
       </form>
       <button type="button" class="gnb-auth" data-auth-pending="true" aria-hidden="true" disabled></button>

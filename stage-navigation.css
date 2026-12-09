@@ -14,6 +14,10 @@
   .stage-info-panel > :is(.fixed-formation-wrap, .labyrinth-trap-wrap) > .stat-card { padding: 12px 18px; }
 }
 .stage-info-panel .fixed-formation-card > .fixed-formation-grid { margin-top: 14px; }
+.stat-card.stage-rewards-card {
+  background: linear-gradient(var(--accent),var(--accent-2)) left / 5px 100% no-repeat padding-box, var(--surface-2);
+}
+.stat-card.stage-rewards-card::before { content: none; }
 .labyrinth-trap-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .labyrinth-trap-table { width: 100%; margin-top: 14px; border-collapse: collapse; text-align: center; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .labyrinth-trap-table th, .labyrinth-trap-table td { border: 1px solid #405065; padding: 11px 8px; }
