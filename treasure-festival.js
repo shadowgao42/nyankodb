@@ -261,6 +261,14 @@
     const style = document.createElement("style");
     style.textContent = `
       .content-panel.has-half-energy, .stat-card.has-half-energy { overflow: visible; }
+      .stat-card.has-half-energy::before {
+        inset: 0;
+        width: auto;
+        border-radius: 14px;
+        background-size: 5px 100%;
+        background-repeat: no-repeat;
+        pointer-events: none;
+      }
       .stat-card.has-half-energy:focus-within, .stat-card.has-half-energy:hover { z-index: 1; }
       .stage-half-energy-list-heading { display: flex; align-items: center; }
       .stage-half-energy-cost { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
