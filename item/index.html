@@ -176,7 +176,7 @@
       const evolutionPosition = new Map(evolutionOrder.map((id, index) => [id, index]));
       const catseyeIds = new Set([50, 51, 52, 53, 54, 58]);
       const castleIds = new Set([85, 86, 87, 88, 89, 90, 91, 140, 187, 188, 189, 190, 191, 192, 193, 194]);
-      const legacyIds = new Set([23, 196, 204, 231]);
+      const legacyIds = new Set([23, 196, 204, 231, 235]);
       function categoryFor(id) {
         if (legacyIds.has(id)) return "(구) 아이템";
         if (combatIds.has(id)) return "전투 아이템";

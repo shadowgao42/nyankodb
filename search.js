@@ -161,7 +161,7 @@
 
   const kindOrder = Object.freeze({ unit: 0, enemy: 1, item: 2, stage: 3, combo: 4, medal: 5 });
   const ticketOrder = new Map([20, 21, 157, 29, 145, 212, 155, 156].map((id, index) => [id, index]));
-  const legacyItemIds = new Set([23, 196, 204, 231]);
+  const legacyItemIds = new Set([23, 196, 204, 231, 235]);
   const evolutionOrder = new Map([
     30, 31, 32, 33, 34, 43, 160, 41, 164, 35, 36, 37, 38, 39, 40,
     161, 42, 44, 167, 168, 169, 170, 171, 184, 179, 180, 181, 182, 183,
