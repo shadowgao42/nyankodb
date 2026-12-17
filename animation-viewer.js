@@ -67,27 +67,16 @@
     return modes;
   }
 
-  function groundReferenceFor(bundle, evaluate) {
-    // Use only an explicitly named ground shadow; never fit body/effect bounds.
-    const candidates = (bundle.partNames || []).flatMap((name, index) =>
-      /^(?:\d+)?(?:影|shadow)(?:\.png)?(?:<[^>]*>)*$/i.test(name.trim()) ? [index] : []);
-    const fallback = { x: 0, y: 0, partIndex: -1 };
-    if (candidates.length !== 1) return fallback;
-    const partIndex = candidates[0];
-    const drawable = evaluate(bundle, { tracks: [] }, 0).find(part => part.partIndex === partIndex);
-    if (!drawable) return fallback;
-    const [a, b, c, d, e, f] = drawable.transform;
-    const x = bundle.cuts[drawable.cut][2] / 2;
-    const y = bundle.parts[partIndex][7];
-    return { x: a * x + c * y + e, y: b * x + d * y + f, partIndex };
+  // Keep the existing reference diagnostics for tools that inspect the viewer.
+  function groundReferenceFor() {
+    return { x: 0, y: 0, partIndex: -1 };
   }
 
-  function cameraFor(width, height, zoom = 1, displayScale = 1, reference = { x: 0, y: 0 }) {
-    const scale = zoom / displayScale;
+  function cameraFor(width, height, zoom = 1, displayScale = 1) {
     return {
-      scale,
-      originX: width / 2 - reference.x * scale,
-      originY: height * .75 - reference.y * scale,
+      scale: zoom / displayScale,
+      originX: width / 2,
+      originY: height * .75,
     };
   }
 
@@ -137,7 +126,7 @@
     let controlScale = 1;
     let panX = 0;
     let panY = 0;
-    let groundReference = { x: 0, y: 0, partIndex: -1 };
+    const groundReference = groundReferenceFor();
     let controlsVisible = false;
     let hideTimer = 0;
     let scrubbing = false;
@@ -208,7 +197,7 @@
       return canvas.getBoundingClientRect().width / canvas.clientWidth || 1;
     }
     function baseCamera(atZoom = zoom) {
-      return cameraFor(canvas.clientWidth, canvas.clientHeight, atZoom * presentationScale, displayScale(), groundReference);
+      return cameraFor(canvas.clientWidth, canvas.clientHeight, atZoom * presentationScale, displayScale());
     }
     function currentCamera(atZoom = zoom) {
       const camera = baseCamera(atZoom);
@@ -314,7 +303,6 @@
         if (token !== revision) return;
         panel.hidden = false;
         bundle = loaded.parsed;
-        groundReference = groundReferenceFor(bundle, core.evaluate);
         sprite = loaded.image;
         const modes = availableModes(bundle.animations.length).filter(mode => !entry?.onlyAttack || mode.index === 2);
         select.replaceChildren(...modes.map(mode => {
