@@ -16,6 +16,7 @@ import threading
 import time
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
+import unicodedata
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -128,6 +129,8 @@ def identity():
 
 @app.before_request
 def protect():
+    if request.path in ('/api/auth/signup', '/api/auth/resend-email'):
+        request.max_content_length = 16 * 1024
     if request.path == '/api/account/save':
         request.max_content_length = 1024 * 1024
     if request.host != urlsplit(ORIGIN).netloc:
@@ -150,6 +153,13 @@ def headers(response):
     if request.path.startswith(('/api/', '/mypage/')):
         response.headers['Cache-Control'] = 'no-store, private'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    if request.path == '/mypage/signup.html':
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://www.gstatic.com/recaptcha/; "
+            "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; "
+            "connect-src 'self' https://www.google.com/recaptcha/; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'")
     if hasattr(request, 'refreshed_session'):
         put_cookie(response, COOKIE, request.refreshed_session, 'session', 7 * 86400)
     return response
@@ -192,6 +202,146 @@ def member_lookup(username):
     if status != 200 or not isinstance(rows, list):
         raise PublicError('아이디를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.', 502)
     return rows[0] if rows else None
+
+def nickname_value(value):
+    value = value.strip() if isinstance(value, str) else ''
+    if not 2 <= len(value) <= 20 or any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs') for c in value):
+        raise PublicError('닉네임은 2~20자로 입력해 주세요.')
+    return value
+
+def nickname_taken(value):
+    key = unicodedata.normalize('NFKC', value).lower()
+    query = urlencode({'nickname_key': 'eq.' + key, 'select': 'user_id', 'limit': 1})
+    status, rows = api('/rest/v1/nyankodb_members?' + query, admin=True)
+    if status != 200 or not isinstance(rows, list):
+        raise PublicError('닉네임을 확인하지 못했습니다.', 503)
+    return bool(rows)
+
+@app.post('/api/auth/availability')
+def availability():
+    limit(('availability', request.remote_addr), 40, 60)
+    data = request.get_json()
+    if not isinstance(data, dict) or data.get('field') not in ('username', 'nickname'):
+        raise PublicError('확인할 항목을 선택해 주세요.')
+    if not decode_cookie('nyanko_signup_access', 'signup-access'):
+        if data['field'] != 'nickname':
+            raise PublicError('회원가입 비밀번호를 다시 입력해 주세요.', 403)
+        identity()
+    value = data.get('value')
+    taken = (member_lookup(username_value(value)) is not None if data['field']=='username'
+             else nickname_taken(nickname_value(value)))
+    return jsonify({'available': not taken})
+
+@app.post('/api/account/nickname')
+def change_nickname():
+    uid, _, _ = identity()
+    limit(('nickname', uid), 10, 300)
+    data = request.get_json()
+    name = nickname_value(data.get('nickname') if isinstance(data, dict) else None)
+    if nickname_taken(name):
+        raise PublicError('이미 사용 중인 닉네임입니다.', 409)
+    # The unique index resolves simultaneous checks. Only this session's UID is used.
+    path = '/rest/v1/nyankodb_members?' + urlencode({'user_id':'eq.' + uid})
+    status, _ = api(path, 'PATCH', {'nickname':name}, admin=True)
+    if status == 409:
+        raise PublicError('이미 사용 중인 닉네임입니다.', 409)
+    if status not in (200,204):
+        raise PublicError('닉네임을 저장하지 못했습니다.', 502)
+    status, rows = api(path + '&select=nickname', admin=True)
+    if status != 200 or not rows or rows[0].get('nickname') != name:
+        raise PublicError('변경 결과를 확인하지 못했습니다. 새로고침해 주세요.', 409)
+    return jsonify({'nickname': name})
+
+def recaptcha_key():
+    status, blob = api('/storage/v1/object/' + BUCKET + '/config/recaptcha-v3.bin', admin=True, binary=True)
+    if status != 200:
+        raise PublicError('reCAPTCHA 설정을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.', 503)
+    return unseal(blob, 'recaptcha-v3').decode('ascii')
+
+def require_recaptcha(data, action):
+    # Only the configured loopback development server skips the production domain check.
+    if urlsplit(ORIGIN).hostname in ('127.0.0.1', 'localhost', '::1'):
+        return
+    token = data.get('recaptcha') if isinstance(data, dict) else None
+    if not isinstance(token, str) or not 1 <= len(token) <= 8192:
+        raise PublicError('reCAPTCHA 확인이 필요합니다. 페이지를 새로고침해 주세요.', 403)
+    payload = urlencode({'secret': recaptcha_key(), 'response': token}).encode('ascii')
+    try:
+        code, body = https('https://www.google.com/recaptcha/api/siteverify', 'POST', payload,
+                           {'Content-Type': 'application/x-www-form-urlencoded'})
+        result = json.loads(body)
+    except (OSError, ValueError):
+        raise PublicError('reCAPTCHA에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.', 503) from None
+    if code != 200 or not isinstance(result, dict):
+        raise PublicError('reCAPTCHA 검증을 처리하지 못했습니다.', 503)
+    score = result.get('score')
+    if (result.get('success') is not True or result.get('hostname') != 'nyanko.wiki'
+            or result.get('action') != action or type(score) not in (int, float)
+            or not 0.5 <= score <= 1):
+        raise PublicError('reCAPTCHA 확인에 실패했습니다. 잠시 후 다시 시도해 주세요.', 403)
+
+def email_value(data):
+    email = data.get('email') if isinstance(data, dict) else None
+    if isinstance(email, str) and len(email) <= 254 and not any(ch.isspace() for ch in email):
+        local, _, domain = email.partition('@')
+        host, _, suffix = domain.rpartition('.')
+        if local and host and suffix and '@' not in domain:
+            return email
+    raise PublicError('이메일 주소를 확인해 주세요.')
+
+@app.post('/api/auth/recover')
+def recover():
+    limit(('recover', request.remote_addr), 10, 600)
+    data = request.get_json()
+    email = email_value(data).lower()
+    if data.get('mode') not in ('username', 'password'):
+        raise PublicError('찾을 항목을 선택해 주세요.')
+    reset = data['mode'] == 'password'
+    dest = 'https://nyanko.wiki/mypage/' + ('recovery.html' if reset else 'login.html')
+    status, _ = api('/auth/v1/recover?' + urlencode({'redirect_to':dest}), 'POST', {'email':email})
+    if status >= 500 or status in (401,403):
+        raise PublicError('메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.', 503)
+    # The public response must not reveal whether an email belongs to a member.
+    response = jsonify({'ok':True})
+    if reset:
+        put_cookie(response,'nyanko_recovery',{'email':email},'recovery',600)
+    return response
+
+@app.post('/api/auth/reset-password')
+def reset_password():
+    limit(('reset', request.remote_addr), 10, 600)
+    data = request.get_json()
+    pending = decode_cookie('nyanko_recovery','recovery')
+    email = email_value(data).lower()
+    if not pending or pending.get('email') != email:
+        raise PublicError('인증 요청이 만료됐습니다. 다시 발송해 주세요.', 410)
+    password, code = data.get('password'), data.get('code')
+    if not isinstance(password,str) or not 8 <= len(password) <= 128:
+        raise PublicError('비밀번호는 8~128자로 입력해 주세요.')
+    if not isinstance(code,str) or not re.fullmatch('[0-9]{8}',code):
+        raise PublicError('인증번호 8자리를 입력해 주세요.')
+    status, result = api('/auth/v1/verify','POST',{'email':email,'token':code,'type':'recovery'})
+    if status != 200 or not result.get('access_token'):
+        raise PublicError('인증번호가 올바르지 않거나 만료되었습니다.')
+    token = result['access_token']
+    try:
+        user = result.get('user') or {}
+        if not user.get('email_confirmed_at') or user.get('email','').lower() != email or not user.get('id'):
+            raise PublicError('이메일 인증을 확인하지 못했습니다.',403)
+        status, rows = api('/rest/v1/nyankodb_members?' + urlencode({'user_id':'eq.'+str(UUID(user['id'])), 'select':'user_id'}),admin=True)
+        if status != 200 or not rows or rows[0].get('user_id') != user['id']:
+            raise PublicError('가입 정보를 확인하지 못했습니다.',403)
+        status, _ = api('/auth/v1/user','PUT',{'password':password},token=token)
+        if status != 200:
+            raise PublicError('새 비밀번호를 적용하지 못했습니다. 인증번호를 재발송해 다시 시도해 주세요.')
+    finally:
+        try:
+            api('/auth/v1/logout?scope=local','POST',{},token=token)
+        except PublicError:
+            pass
+    response = jsonify({'ok':True})
+    response.delete_cookie('nyanko_recovery', path='/')
+    return response
 
 def credentials():
     data = request.get_json()
@@ -278,15 +428,13 @@ def code_expired():
 def signup():
     limit(('signup', request.remote_addr), 5, 3600)
     data, username, password = credentials()
-    if not isinstance(data.get('nickname'), str):
-        raise PublicError('닉네임을 확인해 주세요.')
-    nickname = data['nickname'].strip()
-    email = data.get('email')
-    if not isinstance(email, str) or len(email) > 254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
-        raise PublicError('인증용 이메일 주소를 확인해 주세요.')
-    email = email.strip()
-    if not 2 <= len(nickname) <= 20 or len(password) < 8:
-        raise PublicError('닉네임은 2~20자, 비밀번호는 8~128자로 입력해 주세요.')
+    nickname = nickname_value(data.get('nickname'))
+    email = email_value(data)
+    if len(password) < 8:
+        raise PublicError('비밀번호는 8~128자로 입력해 주세요.')
+    require_recaptcha(data, 'signup')
+    if nickname_taken(nickname):
+        raise PublicError('이미 사용 중인 닉네임입니다.', 409)
     if member_lookup(username):
         raise PublicError('이미 사용 중인 아이디입니다.', 409)
     status, tokens = api('/auth/v1/signup?' + urlencode({'redirect_to': ORIGIN + '/mypage/login.html'}), 'POST',
@@ -304,7 +452,7 @@ def signup():
         raise PublicError('가입할 수 없는 이메일입니다. 이미 가입하셨다면 로그인해 주세요.', 409)
     if 'access_token' in tokens or not user.get('id'):
         raise PublicError('이메일 인증 설정을 확인해 주세요.', 503)
-    return code_sent({'username': username, 'email': email, 'user_id': user['id']})
+    return code_sent({'username': username, 'nickname': nickname, 'email': email, 'user_id': user['id']})
 
 @app.post('/api/auth/verify-email')
 def verify_email():
@@ -319,6 +467,7 @@ def verify_email():
     if not pending.get('verified_tokens') and pending.get('code_until', 0) <= time.time():
         return code_expired()
     username = username_value(data.get('username', pending['username']))
+    nickname = nickname_value(data.get('nickname', pending.get('nickname'))) if 'nickname' in data or 'nickname' in pending else None
     member = member_lookup(username)
     if member and member['user_id'] != pending['user_id']:
         raise PublicError('이미 사용 중인 아이디입니다. 다른 아이디를 입력해 주세요.', 409)
@@ -348,8 +497,13 @@ def verify_email():
             return verified_error('비밀번호를 변경하지 못했습니다. 다시 시도해 주세요.', 502)
         if status != 200 and changed.get('error_code') != 'same_password':
             return verified_error('비밀번호를 변경하지 못했습니다. 비밀번호를 확인하고 다시 시도해 주세요.', 400)
-    status, _ = api('/rest/v1/nyankodb_members', 'POST', {'user_id': user['id'], 'username': username}, admin=True)
+    row = {'user_id': user['id'], 'username': username}
+    if nickname:
+        row['nickname'] = nickname
+    status, conflict = api('/rest/v1/nyankodb_members', 'POST', row, admin=True)
     if status == 409:
+        if 'nyankodb_nickname_unique' in conflict.get('message',''):
+            return verified_error('이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.', 409)
         member = member_lookup(username)
         if not member or member['user_id'] != user['id']:
             # Preserve verified ownership after a concurrent username claim, not a password.
@@ -369,6 +523,7 @@ def resend_email():
         raise PublicError('인증 요청이 만료되었습니다. 다시 가입해 주세요.')
     if pending.get('verified_tokens'):
         raise PublicError('이메일 인증은 완료됐습니다. 아이디를 확인하고 회원가입을 눌러 주세요.', 409)
+    require_recaptcha(request.get_json(), 'resend')
     status, _ = api('/auth/v1/resend', 'POST', {'type': 'signup', 'email': pending['email']})
     if status not in (200, 201):
         raise PublicError('인증 메일을 발송하지 못했습니다. 잠시 후 다시 시도해 주세요.', 429)
@@ -462,11 +617,11 @@ def account():
     uid, user, _ = identity()
     envelope = read_account_envelope(uid)
     profile = initial_profile(account_metadata()) if envelope is None else envelope['profile']
-    status, members = api('/rest/v1/nyankodb_members?' + urlencode({'user_id':'eq.' + uid, 'select':'username'}), admin=True)
+    status, members = api('/rest/v1/nyankodb_members?' + urlencode({'user_id':'eq.' + uid, 'select':'username,nickname'}), admin=True)
     if status != 200 or not isinstance(members, list):
         raise PublicError('아이디를 확인하지 못했습니다.', 502)
     return jsonify({'user': {'username': members[0]['username'] if members else '',
-                            'nickname': user.get('user_metadata', {}).get('display_name', '')},
+                            'nickname': (members[0].get('nickname') if members else None) or user.get('user_metadata', {}).get('display_name', '')},
                     'account': profile, 'revision': revision(profile) if profile else None})
 
 def validate_edits(profile, data, metadata):

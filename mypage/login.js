@@ -37,7 +37,7 @@
   }
   async function api(path,body){
     const csrf=document.cookie.split('; ').find(value=>value.startsWith('nyanko_csrf='))?.split('=')[1]||'';
-    const response=await fetch(new URL(path,root),{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000),headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:body?JSON.stringify(body):undefined});
+    const response=await fetch(new URL(path,root),{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(signup?30000:15000),headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:body?JSON.stringify(body):undefined});
     let data;try{data=await response.json();}catch(_){throw new Error(unavailable);}
     if(signup&&response.status===403&&data.signupAccessRequired===true){
       location.replace(new URL('mypage/working.html',root));
@@ -48,6 +48,7 @@
       $('emailCode').disabled=true;
       $('emailCode').hidden=true;
       updateCodeTimer();
+      $('nickname').readOnly=false;
       $('username').focus();
     }else if(signup&&data.codeExpired===true){
       emailVerified=false;
@@ -57,6 +58,47 @@
     if(!response.ok)throw new Error(data.error||unavailable);return data;
   }
 
+  const siteKey='6Lczw0ouAAAAAFeG2-eX0bbDUWdcOAjEX2X-YNUB';
+  const useRecaptcha=signup&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  let googleReady;
+  function loadRecaptcha(){
+    if(!googleReady){
+      googleReady=new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.src='https://www.google.com/recaptcha/api.js?render='+siteKey;
+        script.async=true;
+        script.onload=()=>window.grecaptcha?.ready?grecaptcha.ready(resolve):reject();
+        script.onerror=()=>reject();
+        document.head.append(script);
+      });
+    }
+    return googleReady;
+  }
+  async function proof(action){
+    if(!useRecaptcha)return {};
+    let timer;
+    try{
+      const token=await Promise.race([
+        loadRecaptcha().then(()=>grecaptcha.execute(siteKey,{action})),
+        new Promise((_,reject)=>{timer=setTimeout(reject,12000);})
+      ]);
+      if(!token)throw new Error();
+      return {recaptcha:token};
+    }catch(_){
+      throw new Error('Google reCAPTCHA를 불러올 수 없습니다. 연결 상태를 확인하고 새로고침해 주세요.');
+    }finally{clearTimeout(timer);}
+  }
+
+  let checks;
+  async function namesAvailable(){
+    for(const [field,check] of Object.entries(checks)){
+      if(!check.valid()&&!await check.check()){
+        $(field).focus();
+        return false;
+      }
+    }
+    return Object.values(checks).every(check=>check.valid());
+  }
   function validPassword(){
     if($('password').value===$('confirmPassword').value)return true;
     status('비밀번호가 일치하지 않습니다.',true);
@@ -68,11 +110,13 @@
     if(!pending&&(!form.reportValidity()||!validPassword()))return;
     busy=true;
     updateButtons();
-    const fields=['email','nickname','password','confirmPassword'].map($);
+    if(!pending&&!await namesAvailable()){busy=false;updateButtons();return;}
+    const fields=['username','email','nickname','password','confirmPassword'].map($);
     for(const input of fields)input.readOnly=true;
     status('인증코드를 발송하고 있습니다.');
     try{
-      const result=pending?await api('api/auth/resend-email',{}):await api('api/auth/signup',Object.fromEntries(new FormData(form)));
+      const verification=await proof(pending?'resend':'signup');
+      const result=pending?await api('api/auth/resend-email',verification):await api('api/auth/signup',{...Object.fromEntries(new FormData(form)),...verification});
       pending=true;
       const seconds=Number.isSafeInteger(result.codeExpiresIn)?Math.max(0,result.codeExpiresIn):600;
       codeDeadline=Date.now()+seconds*1000;
@@ -86,14 +130,16 @@
       else status('인증코드가 만료되었습니다. 재발송해 주세요.',true);
       updateCodeTimer();
       $('emailCode').focus();
+      $('emailCode').scrollIntoView({block:'center'});
     }catch(error){showError(error);}
     finally{
-      for(const input of fields)input.readOnly=pending&&input.type!=='password';
+      for(const input of fields)input.readOnly=pending&&input.id==='email';
       busy=false;
       updateButtons();
     }
   }
   if(signup){
+    checks=Object.fromEntries(['username','nickname'].map(field=>[field,window.NyankoAuthFields.availability(api,field,$(field),$(field==='username'?'checkUsername':'checkNickname'),$(field+'Status'))]));
     $('sendCode').addEventListener('click',sendCode);
     $('password').addEventListener('input',()=>{if(pending)passwordEdited=true;});
     addEventListener('pagehide',()=>{$('password').value=$('confirmPassword').value='';});
@@ -121,7 +167,8 @@
         return;
       }
       if(signup){
-        const payload={username:$('username').value};
+        if(!await namesAvailable()){status('아이디와 닉네임을 확인해 주세요.',true);return;}
+        const payload={username:$('username').value,nickname:$('nickname').value};
         if(passwordEdited)payload.password=$('password').value;
         if(!emailVerified)payload.code=$('emailCode').value;
         await api('api/auth/verify-email',payload);
@@ -135,6 +182,10 @@
 
   const bootstrapReady=api('api/bootstrap').then(boot=>{
     emailEnabled=boot.emailCodeEnabled===true;
+    if(useRecaptcha&&emailEnabled){
+      $('recaptchaNotice').hidden=false;
+      loadRecaptcha().catch(()=>status('Google reCAPTCHA를 불러올 수 없습니다. 새로고침해 주세요.',true));
+    }
     if(signup&&!emailEnabled)status('이메일 인증 준비 중입니다.');
     updateButtons();
   });

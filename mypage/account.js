@@ -488,6 +488,41 @@
   function initAccountSettings(user){
     $('accountUsername').textContent=user.username||'—';
     $('accountNickname').textContent=user.nickname||'—';
+    const rename=$('changeNickname'),nicknameForm=$('nicknameForm'),input=$('newNickname');
+    const check=window.NyankoAuthFields.availability(api,'nickname',input,$('checkNewNickname'),$('newNicknameStatus'));
+    function toggleRename(show){
+      check.reset();
+      nicknameForm.hidden=!show;
+      rename.setAttribute('aria-expanded',String(show));
+      status('nicknameResult','');
+      input.value='';
+      (show?input:rename).focus();
+      if(show)input.scrollIntoView({block:'center'});
+    }
+    rename.onclick=()=>toggleRename(nicknameForm.hidden);
+    $('cancelNickname').onclick=()=>toggleRename(false);
+    nicknameForm.addEventListener('submit',async event=>{
+      event.preventDefault();
+      if($('saveNickname').disabled)return;
+      status('nicknameResult','');
+      const controls=[rename,$('saveNickname'),$('cancelNickname')];
+      for(const button of controls)button.disabled=true;
+      input.readOnly=true;
+      let saved=false;
+      try{
+        if(!check.valid()&&!await check.check())return;
+        const result=await api('/api/account/nickname',{nickname:input.value.trim()});
+        user.nickname=result.nickname;
+        $('accountNickname').textContent=result.nickname;
+        $('userName').textContent='안녕하세요, '+result.nickname+' 님.';
+        saved=true;
+      }catch(e){check.reset();status('nicknameResult',e.message,true);}
+      finally{
+        input.readOnly=false;
+        for(const button of controls)button.disabled=false;
+        if(saved){toggleRename(false);status('nicknameResult','닉네임을 변경했습니다.');}
+      }
+    });
     const dialog=$('deleteConfirmation'),form=$('deleteForm'),password=$('deletePassword');
     const open=$('deleteAccount'),cancel=$('deleteCancel'),confirm=$('deleteConfirm');
     let deleting=false;

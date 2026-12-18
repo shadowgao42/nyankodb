@@ -1,0 +1,24 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>계정 찾기 · 냥코DB</title><link rel="stylesheet" href="account.css"><link rel="stylesheet" href="../gnb.css"></head><body data-view="recovery"><main class="page"><header data-nyanko-gnb data-search-prefix="unitSearch"></header><script src="../gnb.js"></script><section class="auth-card">
+<h1>아이디·비밀번호 찾기</h1>
+<div class="recovery-tabs" role="group" aria-label="찾을 항목">
+<button id="findUsername" class="action" type="button" aria-pressed="true">아이디 찾기</button>
+<button id="findPassword" class="action" type="button" aria-pressed="false">비밀번호 찾기</button>
+</div>
+<form id="recoverForm" method="post">
+<label for="email">가입 이메일</label>
+<input id="email" type="email" required maxlength="254" autocomplete="email" placeholder="가입할 때 입력한 이메일">
+
+<button id="sendRecovery" class="action primary full" type="submit">아이디 메일 받기</button>
+</form>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+<form id="resetFields" hidden method="post">
+<label for="recoveryCode">인증번호<span id="recoveryTime" role="timer"></span></label>
+<input id="recoveryCode" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="one-time-code" placeholder="인증번호 8자리">
+<label for="newPassword">새 비밀번호</label>
+<input id="newPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password" placeholder="8자 이상">
+<label for="repeatPassword">새 비밀번호 확인</label>
+<input id="repeatPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+<button class="action primary full" id="resetSubmit" type="submit">비밀번호 재설정</button>
+</form>
+<p class="auth-footer"><a href="login.html">로그인</a></p>
+</section></main><script src="auth-fields.js" defer></script><script src="recovery.js" defer></script><script src="../catalog.js"></script><script src="../search.js" defer></script></body></html>

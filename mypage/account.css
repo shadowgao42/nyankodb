@@ -245,3 +245,19 @@
 #ownedUnits .owned-entry[data-owned="false"] .nyancombo-member-image img,
 .account-medal-grid .medal-card[data-owned="false"] img{opacity:.3}
 .account-medal-grid>.empty{grid-column:1/-1;margin:0}
+.nickname-value,.nickname-actions,.recovery-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.nickname-value span{min-width:0;overflow-wrap:anywhere}
+#nicknameForm{max-width:480px;margin:0 0 18px}
+#nicknameForm label{display:block;margin-bottom:10px;font-size:15px;font-weight:900}
+.nickname-actions{margin-top:16px}
+#nicknameResult:not(:empty){margin:0 0 18px}
+.recovery-tabs .action{flex:1;white-space:nowrap}
+.recovery-tabs [aria-pressed=true]{color:var(--accent-2);border-color:var(--accent);background:rgba(255,91,45,.14)}
+#recoveryTime{float:right;color:var(--accent-2);font-variant-numeric:tabular-nums}
+#nicknameForm[hidden],#resetFields[hidden]{display:none}
+
+.recovery-tabs[hidden]{display:none}
+#recaptchaNotice{line-height:1.6;color:var(--muted)}
+#recaptchaNotice a{white-space:nowrap}
+#recaptchaNotice[hidden]{display:none}
+body[data-view="signup"] .grecaptcha-badge{visibility:hidden}

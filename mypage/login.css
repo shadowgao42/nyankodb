@@ -32,3 +32,4 @@ input::placeholder{color: rgb(115, 130, 150);}
 .auth-card{margin: 26px auto; padding: 28px 22px;}}
 :root{--accent-text: #ffad3d;}
 .auth-card h1{margin-bottom: 28px;}
+.auth-footer{display:flex;justify-content:center;flex-wrap:wrap;gap:10px 22px}
