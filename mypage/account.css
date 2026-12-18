@@ -245,7 +245,7 @@
 #ownedUnits .owned-entry[data-owned="false"] .nyancombo-member-image img,
 .account-medal-grid .medal-card[data-owned="false"] img{opacity:.3}
 .account-medal-grid>.empty{grid-column:1/-1;margin:0}
-.collection-empty{font-weight:800}
+.collection-empty{font-size:14px;font-weight:800}
 .nickname-value,.nickname-actions,.recovery-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 .nickname-value span{min-width:0;overflow-wrap:anywhere}
 #nicknameForm{max-width:480px;margin:0 0 18px}
