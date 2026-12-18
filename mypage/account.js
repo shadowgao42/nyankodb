@@ -9,7 +9,7 @@
   async function api(path,body){
     let serialized=body?JSON.stringify(body):undefined,pending;
     try{pending=fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf()}:{},body:serialized});}
-    finally{serialized=null;if(path==='/api/account/link'&&body){body.code='';body.pin='';delete body.code;delete body.pin;}}
+    finally{serialized=null;if(path==='/api/account/link'&&body){body.code='';body.pin='';delete body.code;delete body.pin;}body=null;}
     const r=await pending,data=await r.json();
     if(!r.ok){const e=new Error(data.error||'요청을 처리하지 못했습니다.');e.status=r.status;throw e;}return data;
   }
@@ -434,6 +434,7 @@
   }
   function updateActions(){
     const linked=window.NyankoAccountDefaults.active();$('syncAccount').textContent=linked?'DB 연동 해제':'DB 연동';$('syncAccount').setAttribute('aria-pressed',String(linked));
+    $('deleteAccount').disabled=saving||linking;
     $('syncAccount').disabled=!account||editing||saving||linking;
     $('profileAvatar').disabled=!account||!editing||saving||linking;
     $('showUnownedUnits').disabled=!account;
@@ -479,12 +480,57 @@
     });
   }
 
+  function initAccountSettings(user){
+    $('accountUsername').textContent=user.username||'—';
+    $('accountNickname').textContent=user.nickname||'—';
+    const dialog=$('deleteConfirmation'),form=$('deleteForm'),password=$('deletePassword');
+    const open=$('deleteAccount'),cancel=$('deleteCancel'),confirm=$('deleteConfirm');
+    let deleting=false;
+    open.addEventListener('click',()=>{
+      if(saving||linking||deleting)return;
+      form.reset();status('deleteError','');
+      dialog.showModal();cancel.focus();
+    });
+    cancel.addEventListener('click',()=>{if(!deleting)dialog.close();});
+    dialog.addEventListener('cancel',event=>{if(deleting)event.preventDefault();});
+    dialog.addEventListener('close',()=>{form.reset();open.focus({preventScroll:true});});
+    addEventListener('pagehide',()=>form.reset());
+    dialog.addEventListener('keydown',event=>{
+      if(event.key!=='Tab')return;
+      if(deleting){event.preventDefault();dialog.focus();}
+      else if(event.shiftKey&&document.activeElement===password){event.preventDefault();confirm.focus();}
+      else if(!event.shiftKey&&document.activeElement===confirm){event.preventDefault();password.focus();}
+    });
+    // Pressing Enter in the password field must not authorize deletion.
+    form.addEventListener('submit',event=>event.preventDefault());
+    confirm.addEventListener('click',async()=>{
+      if(!dialog.open||deleting||saving||linking||!form.reportValidity())return;
+      deleting=cancel.disabled=confirm.disabled=password.disabled=true;
+      dialog.focus();status('deleteError','회원 탈퇴 처리 중입니다.');
+      try{
+        const request=api('/api/account/delete',{password:password.value});
+        password.value='';
+        await request;
+      }catch(error){
+        deleting=cancel.disabled=confirm.disabled=password.disabled=false;
+        status('deleteError',error.status?error.message:'회원 탈퇴 요청을 처리하지 못했습니다.',true);
+        password.focus();
+        return;
+      }
+      const defaults=window.NyankoAccountDefaults;
+      try{if(defaults.active())defaults.unlink();}catch(_){}finally{defaults.clear();}
+      try{sessionStorage.removeItem(panelKey);}catch(_){}
+      location.replace('login.html');
+    });
+  }
+
   async function start(){
     if(await window.NyankoAuthReady===false){finishLoading();location.replace('login.html');return;}
     await api('/api/bootstrap');
     initPanels();initEditing();initEditor();$('addClearedStage').addEventListener('click',addStageEditor);tooltips();[metadata,medalCatalog]=await Promise.all([fetch('account-metadata.json',{cache:'no-cache'}).then(r=>r.json()),fetch('../medal/catalog.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw new Error();return r.json();}).then(value=>{if(!Array.isArray(value.entries))throw new Error();return value;}).catch(()=>null)]);let data;
     try{data=await api('/api/account');}catch(e){finishLoading();if(e.status===401){location.replace('login.html');return;}throw e;}
     finishLoading();$('accountView').hidden=false;status('status','');$('userName').textContent=`안녕하세요, ${data.user.username||data.user.nickname||'사용자'} 님.`;
+    initAccountSettings(data.user);
     savedAccount=clone(data.account);renderAccount(clone(data.account),data.revision);updateActions();
     const form=$('linkForm');
     if(form.closest('[hidden]'))return;

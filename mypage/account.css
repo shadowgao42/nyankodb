@@ -12,6 +12,7 @@
 .tooltip{color:#fff}
 
 .auth-card h1{margin-bottom:28px}.email-code-row{display:flex;gap:10px}.email-code-row input{min-width:0;flex:1}.email-code-row button{flex:none;height:52px}.email-code-row .action{white-space:nowrap}#accountView{margin-top:24px}@media(max-width:420px){.email-code-row{flex-wrap:wrap}.email-code-row button{width:100%}}
+#codeTimer{float:right;color:var(--accent-2);font-variant-numeric:tabular-nums}
 
 /* Former construction decoration dimensions; canonical item rarity heading. */
 .account-loading .empty-results{margin:0;padding:42px 18px 18px;color:var(--muted);font-size:32px;font-weight:800;text-align:center}.loading-animation{display:block;width:min(calc(100% - 36px),480px);height:320px;margin:0 auto 28px;outline:none;-webkit-tap-highlight-color:transparent}.loading-animation[data-animation-state="loading"]{visibility:hidden}    .required-unit-groups {
@@ -63,6 +64,9 @@
 #accountTabs button:focus-visible {outline:revert; outline-offset:revert}
 .account-details{margin-top:18px}
 .account-details summary:focus-visible{outline:2px solid var(--accent-2);outline-offset:-4px}
+.account-identity{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:12px 22px;margin:0;padding:18px 0}
+.account-identity dt{font-size:15px;font-weight:900}
+.account-identity dd{margin:0;overflow-wrap:anywhere}
 #ownedPanel>.treasure-panel,#passivePanel>.treasure-panel{padding-top:12px}
 .owned-count{font-size:13px;font-weight:700;color:var(--muted)}
 .account-details .passive-card-header{display:grid;grid-template-columns:148px minmax(0,1fr) auto;align-items:center;gap:10px}

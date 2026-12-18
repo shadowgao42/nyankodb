@@ -17,6 +17,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import Flask, abort, jsonify, make_response, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
@@ -56,13 +57,13 @@ def seal(data, aad):
 def unseal(data, aad):
     return crypto.decrypt(data[:12], data[12:], aad.encode())
 
-def api(path, method='GET', data=None, token=None, admin=False, binary=False):
+def api(path, method='GET', data=None, token=None, admin=False, binary=False, upsert=True):
     key = setting('SUPABASE_SECRET_KEY' if admin else 'SUPABASE_PUBLISHABLE_KEY')
     headers = {'apikey': key}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     if binary:
-        headers.update({'Content-Type': 'application/octet-stream', 'x-upsert': 'true'})
+        headers.update({'Content-Type': 'application/octet-stream', 'x-upsert': 'true' if upsert else 'false'})
     try:
         status, body = https(SUPABASE + path, method, data, headers)
     except (OSError, ValueError):
@@ -253,6 +254,26 @@ def protect_signup():
         if setting('EMAIL_CODE_ENABLED') != '1':
             raise PublicError('이메일 인증 준비 중입니다.', 503)
 
+SIGNUP_CODE_TTL = 600
+
+def ensure_signup_window(response):
+    now = int(time.time())
+    # A code requested late in the access window still gets the full ten minutes.
+    access = decode_cookie('nyanko_signup_access', 'signup-access')
+    if access and access['until'] < now + SIGNUP_CODE_TTL:
+        put_cookie(response, 'nyanko_signup_access', {}, 'signup-access', SIGNUP_CODE_TTL)
+
+def code_sent(pending):
+    # Keep the pending identity for resends, with a separate server-side OTP deadline.
+    now = int(time.time())
+    response = jsonify({'ok': True, 'confirmationRequired': True, 'codeExpiresIn': SIGNUP_CODE_TTL})
+    put_cookie(response, 'nyanko_signup', {**pending, 'code_until': now + SIGNUP_CODE_TTL}, 'signup', 1800)
+    ensure_signup_window(response)
+    return response
+
+def code_expired():
+    return jsonify({'codeExpired': True, 'error': '인증코드가 만료되었습니다. 재발송해 주세요.'}), 410
+
 @app.post('/api/auth/signup')
 def signup():
     limit(('signup', request.remote_addr), 5, 3600)
@@ -283,9 +304,7 @@ def signup():
         raise PublicError('가입할 수 없는 이메일입니다. 이미 가입하셨다면 로그인해 주세요.', 409)
     if 'access_token' in tokens or not user.get('id'):
         raise PublicError('이메일 인증 설정을 확인해 주세요.', 503)
-    response = jsonify({'ok': True, 'confirmationRequired': True})
-    put_cookie(response, 'nyanko_signup', {'username': username, 'email': email, 'user_id': user['id']}, 'signup', 1800)
-    return response
+    return code_sent({'username': username, 'email': email, 'user_id': user['id']})
 
 @app.post('/api/auth/verify-email')
 def verify_email():
@@ -294,6 +313,8 @@ def verify_email():
     data = request.get_json()
     if not pending or not isinstance(data, dict):
         raise PublicError('인증 요청이 만료되었습니다. 다시 가입해 주세요.')
+    if not pending.get('verified_tokens') and pending.get('code_until', 0) <= time.time():
+        return code_expired()
     username = username_value(data.get('username', pending['username']))
     member = member_lookup(username)
     if member and member['user_id'] != pending['user_id']:
@@ -310,9 +331,10 @@ def verify_email():
     if status != 200 or user.get('id') != pending['user_id'] or not user.get('email_confirmed_at') or user.get('email', '').casefold() != pending['email'].casefold():
         raise PublicError('이메일 인증을 확인할 수 없습니다.', 403)
     def verified_error(message, status_code):
-        response = jsonify({'error': message})
+        response = jsonify({'error': message, 'emailVerified': True})
         retained = {key: tokens[key] for key in ['access_token', 'refresh_token', 'expires_in'] if key in tokens}
         put_cookie(response, 'nyanko_signup', {**pending, 'verified_tokens': retained}, 'signup', 600)
+        ensure_signup_window(response)
         return response, status_code
     status, _ = api('/rest/v1/nyankodb_members', 'POST', {'user_id': user['id'], 'username': username}, admin=True)
     if status == 409:
@@ -338,7 +360,7 @@ def resend_email():
     status, _ = api('/auth/v1/resend', 'POST', {'type': 'signup', 'email': pending['email']})
     if status not in (200, 201):
         raise PublicError('인증 메일을 발송하지 못했습니다. 잠시 후 다시 시도해 주세요.', 429)
-    return jsonify({'ok': True})
+    return code_sent(pending)
 
 @app.post('/api/auth/logout')
 def logout():
@@ -384,20 +406,47 @@ def object_path(uid):
 def revision(profile):
     return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
+def account_metadata():
+    return json.loads((SITE / 'mypage/account-metadata.json').read_text(encoding='utf-8'))
+
+def initial_profile(metadata):
+    """Unsaved manual collection, with the same minimum levels as validate_edits."""
+    passives = [{'id': p['id'], 'level': 1, 'plus': 0} for p in metadata['passives']]
+    return {
+        'units': [], 'medals': [], 'clearedStages': [],
+        'passives': passives, 'calculatedUserRank': len(passives),
+        # Keep reserved chapter 3 and the reserved last slot of each chapter.
+        'treasures': [[0] * 49 for _ in range(10)],
+        'inventory': {str(item['id']): 0 for group in metadata['inventoryGroups'] for item in group['items']},
+    }
+
+def read_account_envelope(uid):
+    """Return None only for a missing object. Never replace unreadable data."""
+    status, encrypted = api(object_path(uid), admin=True, binary=True)
+    if status == 200:
+        try:
+            envelope = json.loads(unseal(encrypted, 'account:' + uid))
+        except (InvalidTag, ValueError):
+            raise PublicError('계정 정보를 읽지 못했습니다.', 502) from None
+        if isinstance(envelope, dict) and isinstance(envelope.get('profile'), dict):
+            return envelope
+    elif status in (400, 404):
+        if status == 404 and not encrypted:
+            return None
+        try:
+            error = json.loads(encrypted)
+        except ValueError:
+            error = None
+        if isinstance(error, dict) and (error.get('code') == 'NoSuchKey'
+                or ('code' not in error and error.get('error') == 'not_found')):
+            return None
+    raise PublicError('계정 정보를 읽지 못했습니다.', 502)
+
 @app.get('/api/account')
 def account():
     uid, user, _ = identity()
-    status, encrypted = api(object_path(uid), admin=True, binary=True)
-    profile = None
-    if status == 200:
-        profile = json.loads(unseal(encrypted, 'account:' + uid))['profile']
-    elif status != 404:
-        try:
-            missing = status == 400 and json.loads(encrypted).get('error') == 'not_found'
-        except (ValueError, UnicodeError):
-            missing = False
-        if not missing:
-            raise PublicError('계정 정보를 읽지 못했습니다.', 502)
+    envelope = read_account_envelope(uid)
+    profile = initial_profile(account_metadata()) if envelope is None else envelope['profile']
     status, members = api('/rest/v1/nyankodb_members?' + urlencode({'user_id':'eq.' + uid, 'select':'username'}), admin=True)
     if status != 200 or not isinstance(members, list):
         raise PublicError('아이디를 확인하지 못했습니다.', 502)
@@ -515,6 +564,85 @@ def validate_edits(profile, data, metadata):
     result['editedAt'] = datetime.now(timezone.utc).isoformat()
     return result
 
+@app.post('/api/account/delete')
+def delete_account():
+    uid, user, _ = identity()
+    limit(('delete', uid), 5, 600)
+    body = request.get_json()
+    password = body.get('password') if isinstance(body, dict) and set(body) == {'password'} else None
+    if not isinstance(password, str) or not 1 <= len(password) <= 128 or not user.get('email'):
+        raise PublicError('현재 비밀번호를 입력해 주세요.')
+    # Neither the target UUID nor the email comes from the request body.
+    status, auth = api('/auth/v1/token?grant_type=password', 'POST',
+                       {'email': user['email'], 'password': password})
+    if status == 429:
+        raise PublicError('요청이 많습니다. 잠시 후 다시 시도해 주세요.', 429)
+    if status != 200 or not auth.get('access_token') or auth.get('user', {}).get('id') != uid:
+        raise PublicError('현재 비밀번호를 확인해 주세요.', 403)
+    # End only the temporary password-check session.
+    status, _ = api('/auth/v1/logout?scope=local', 'POST', {}, token=auth['access_token'])
+    if status not in (200, 204):
+        raise PublicError('본인 확인을 완료하지 못했습니다. 다시 시도해 주세요.', 502)
+    with gate:
+        if uid in import_locks:
+            raise PublicError('계정 정보를 처리 중입니다. 잠시 후 다시 시도해 주세요.', 409)
+        import_locks.add(uid)
+    try:
+        remove_member(uid)
+    finally:
+        with gate:
+            import_locks.discard(uid)
+
+    # A refresh during identity() must not reissue a deleted session.
+    request.__dict__.pop('refreshed_session', None)
+    response = jsonify({'ok': True})
+    for name in (COOKIE, 'nyanko_signup', 'nyanko_signup_access', 'nyanko_oauth', 'nyanko_csrf'):
+        response.delete_cookie(name, path='/')
+    return response
+
+def restore_member_data(uid, envelope):
+    # Never overwrite a new save made while the failed deletion was being handled.
+    blob = seal(json.dumps(envelope).encode(), 'account:' + uid)
+    try:
+        restored, _ = api(object_path(uid), 'POST', blob, admin=True, binary=True, upsert=False)
+        if restored in (200, 201, 409):
+            return
+    except PublicError:
+        pass
+    raise PublicError('회원 탈퇴가 중단됐습니다. 저장 데이터 상태를 관리자에게 문의해 주세요.', 502)
+
+def remove_member(uid):
+    # The member row has ON DELETE CASCADE. Storage requires its own API call.
+    target = '/auth/v1/admin/users/' + uid
+    envelope = read_account_envelope(uid)
+    if envelope is not None:
+        try:
+            status, _ = api('/storage/v1/object/' + BUCKET, 'DELETE',
+                            {'prefixes': [uid + '/account.bin']}, admin=True)
+        except PublicError:
+            status = 502
+        if status not in (200, 204):
+            if status >= 500:
+                restore_member_data(uid, envelope)
+            raise PublicError('저장 데이터를 삭제하지 못했습니다. 다시 시도해 주세요.', 502)
+    try:
+        status, _ = api(target, 'DELETE', {'should_soft_delete': False}, admin=True)
+    except PublicError:
+        # The response can be lost after the Auth operation has committed.
+        status = 502
+    if status in (200, 204):
+        return
+    if status >= 500 or status == 404:
+        try:
+            check, data = api(target, admin=True)
+            if check == 404 and data.get('error_code') == 'user_not_found':
+                return
+        except PublicError:
+            pass
+    if envelope is not None:
+        restore_member_data(uid, envelope)
+    raise PublicError('회원 탈퇴를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.', 502)
+
 @app.get('/api/account/stage-rules')
 def account_stage_rules():
     identity()
@@ -532,16 +660,21 @@ def save_account():
             raise PublicError('계정 정보를 저장 중입니다. 잠시 후 다시 시도해 주세요.', 409)
         import_locks.add(uid)
     try:
-        status, encrypted = api(object_path(uid), admin=True, binary=True)
-        if status != 200:
-            raise PublicError('연동한 계정 정보를 찾지 못했습니다.', 404)
-        envelope = json.loads(unseal(encrypted, 'account:' + uid))
+        envelope = read_account_envelope(uid)
+        creating = envelope is None
+        metadata = account_metadata()
+        if creating:
+            envelope = {'profile': initial_profile(metadata)}
         current = envelope['profile']
-        metadata = json.loads((SITE/'mypage/account-metadata.json').read_text(encoding='utf-8'))
         updated = validate_edits(current, request.get_json(), metadata)
         envelope.setdefault('sourceProfile', copy.deepcopy(current))
         envelope['profile'] = updated
-        status, _ = api(object_path(uid), 'POST', seal(json.dumps(envelope).encode(), 'account:' + uid), admin=True, binary=True)
+        # A concurrent first save or transfer must win over this stale, empty base.
+        status, result = api(object_path(uid), 'POST', seal(json.dumps(envelope).encode(), 'account:' + uid),
+                             admin=True, binary=True, upsert=not creating)
+        if creating and (status == 409 or (status == 400 and isinstance(result, dict)
+                and (result.get('error') == 'Duplicate' or result.get('code') == 'ResourceAlreadyExists'))):
+            raise PublicError('다른 곳에서 계정 정보가 변경됐습니다. 새로고침 후 다시 수정해 주세요.', 409)
         if status not in (200,201):
             raise PublicError('저장하지 못했습니다. 다시 시도해 주세요.', 502)
         return jsonify({'ok':True,'account':updated,'revision':revision(updated)})
