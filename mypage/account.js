@@ -62,18 +62,148 @@
   function unitOptions(){
     return window.NyankoUnitGuide.units(catalog);
   }
+  let talentIconsRequest;
+  function loadTalentIcons() {
+    if (!talentIconsRequest) {
+      talentIconsRequest = fetch('talent-icons.json', {cache:'no-cache'})
+        .then(response => {
+          if (!response.ok) throw new Error('본능 아이콘을 불러오지 못했습니다.');
+          return response.json();
+        })
+        .catch(() => {
+          talentIconsRequest = null;
+          return null;
+        });
+    }
+    return talentIconsRequest;
+  }
+
+  async function showTalentIcons(unitId, inputs) {
+    const data = await loadTalentIcons();
+    const icons = data?.units[unitId];
+    if (!icons) return;
+    for (const [group, input] of inputs) {
+      const source = data.icons[icons[group]];
+      if (!source || !input.isConnected) continue;
+      const icon = image(source, 24, 24);
+      icon.className = 'talent-icon';
+      input.labels[0].prepend(icon);
+    }
+  }
+
+  function unitBuildEditor(root,unit,getForm){
+    const catalog=metadata.unitBuilds,spec=catalog?.units[unit.id];
+    if(!spec)return null;
+    const options=catalog.orbs,inputs=new Map(),slots=[];
+    const pane=el('div','editor-build'),groups=el('div','talent-groups');
+    const title = el('div', 'orb-settings-header talent-settings-header');
+    title.append(el('h3', '', '본능 설정'));
+    pane.append(title, el('p','talent-note','선택한 본능과 구슬은 3단·4단 스펙에 적용됩니다.'),groups);
+    root.append(pane);
+    for(const [kind,label] of [['normal','본능'],['ultra','초본능']]){
+      const talents=spec.talents.filter(t=>t.kind===kind);
+      if(!talents.length)continue;
+      const group=el('section','talent-group '+kind),list=el('div','talent-list');
+      group.append(el('h3','',label),list);groups.append(group);
+      for(const t of talents){
+        const value = ownedTalentLevel(unit, t);
+        const input=editorNumber(list,'editorTalent'+t.group,t.label,value,0,t.maxLevel);
+        input.parentNode.append(el('span','talent-cap','/ '+t.maxLevel));
+        input.addEventListener('input',refresh);
+        inputs.set(t.group,input);
+      }
+    }
+    if (inputs.size) showTalentIcons(unit.id, inputs);
+    else title.hidden = true;
+    if(groups.childElementCount===1)groups.firstChild.classList.add('full-width');
+    const section=el('section','orb-settings'),header=el('div','orb-settings-header'),clear=el('button','orb-clear-button','초기화');
+    clear.type='button';clear.setAttribute('aria-label','본능 구슬 초기화');
+    header.append(el('h3','','본능 구슬'),clear);section.append(header);
+    if(spec.slots)pane.append(section);
+    const fields=[['attributeId','속성'],['contentId','효과/능력'],['gradeId','등급']];
+    const slotList=el('div','orb-slot-list');section.append(slotList);
+    for(let i=0;i<spec.slots;i++){
+      const box=el('div','orb-slot'),preview=el('div','orb-preview'),copy=el('div','orb-slot-copy');
+      const heading=el('div','orb-slot-heading'),state=el('span','orb-slot-status'),grid=el('div','orb-select-grid');
+      heading.append(el('strong','',(i+1)+'번 슬롯'),state);
+      copy.append(heading,grid);box.append(preview,copy);slotList.append(box);
+      const item=options.items.find(item=>item.id===unit.build?.orbs[i]);
+      const slot={preview,state,controls:{},id:null};slots.push(slot);
+      fields.forEach(([key,label],index)=>{
+        const field=el('label','orb-select-field'),select=el('select','orb-select');
+        select.setAttribute('aria-label',(i+1)+'번 구슬 '+label);
+        field.append(el('span','',label),select);grid.append(field);
+        slot.controls[key]=select;slot[key]=item?.[key]??null;
+        select.addEventListener('change',()=>{
+          slot[key]=select.value===''?null:Number(select.value);
+          for(const [next] of fields.slice(index+1))slot[next]=null;
+          refresh();
+        });
+      });
+    }
+    function fill(slot,key,items,label,disabled,occupied){
+      const select=slot.controls[key];
+      select.replaceChildren(new Option(label,''));
+      for(const item of items){
+        const opt=new Option(item.label,item.id);
+        opt.disabled=item.stackable===false&&occupied?.has(item.id);
+        select.add(opt);
+      }
+      select.disabled=disabled;
+      select.required=!disabled&&key!=='attributeId';
+      select.value=String(slot[key]??'');
+      if(!select.selectedOptions.length||select.selectedOptions[0].disabled){
+        slot[key]=null;select.value='';
+      }
+    }
+    function refresh(){
+      const form=spec.forms[getForm()]||spec.forms[3];
+      const traits=new Set(form?.traits),abilities=new Set(form?.abilities);
+      for(const t of spec.talents)if(Number(inputs.get(t.group).value)>0){
+        abilities.add(t.ability);t.traits.forEach(key=>traits.add(key));
+      }
+      for(const slot of slots){
+        fill(slot,'attributeId',options.attributes,'미장착',false);
+        const attr=options.attributes.find(v=>v.id===slot.attributeId);
+        const items=options.items.filter(v=>v.attributeId===slot.attributeId);
+        const contents=options.contents.filter(v=>items.some(item=>item.contentId===v.id)
+          &&(!v.abilityKey||(abilities.has(v.abilityKey)&&attr.traitKeys.length&&attr.traitKeys.every(k=>traits.has(k)))));
+        const occupied=new Set(slots.filter(v=>v!==slot).map(v=>v.contentId));
+        fill(slot,'contentId',contents,'효과/능력 선택',!attr,occupied);
+        const matching=items.filter(v=>v.contentId===slot.contentId);
+        fill(slot,'gradeId',options.grades.filter(v=>matching.some(item=>item.gradeId===v.id)),'등급 선택',!matching.length);
+        slot.id=matching.find(v=>v.gradeId===slot.gradeId)?.id??null;
+        const equipped=slot.id!==null;
+        slot.preview.classList.toggle('empty',!equipped);
+        slot.preview.replaceChildren(equipped?image('../img/orb/'+(30000+slot.id)+'.png',72,72):'＋');
+        slot.state.textContent=equipped?'장착':attr?'선택 중':'미장착';
+        slot.state.classList.toggle('active',equipped);
+      }
+      clear.disabled=slots.every(s=>s.attributeId===null);
+    }
+    clear.addEventListener('click',()=>{
+      for(const slot of slots)slot.attributeId=slot.contentId=slot.gradeId=null;
+      refresh();
+    });
+    refresh();
+    return {refresh,read(){
+      const talents={};
+      for(const [key,input] of inputs)if(Number(input.value)>0)talents[key]=Number(input.value);
+      return {talents,orbs:slots.map(slot=>slot.id)};
+    }};
+  }
   function unitEditor(unit,adding=false){
     const definition=unitOptions().find(entry=>entry.id===unit.id),original=savedAccount.units.find(entry=>entry.id===unit.id),limits=metadata.unitLimits[String(unit.id)];
     const caps=unitPlusLimits?.limitsFor(unit.id);
     const previousRegion=caps&&profilePlusRegion(original,caps);
     let plusRegion=caps&&unitPlusRegion(unit,caps);
     const allowedPlus=()=>caps?(plusRegion===previousRegion?Math.max(caps[plusRegion],original?.plus||0):caps[plusRegion]):Math.max(limits.maxPlus,original?.plus||0);
-    let base,plus,form=unitForm(unit),unlocked=unitUnlockedForm(unit);
+    let base,plus,buildEditor,form=unitForm(unit),unlocked=unitUnlockedForm(unit);
     showEditor(definition.name,root=>{
       const head=el('div','editor-unit-heading'),preview=el('div','editor-unit-preview'),forms=catalog.entries.filter(entry=>entry.id===unit.id).sort((a,b)=>a.form-b.form),selected=forms.find(entry=>entry.form===form)||definition,icon=image('../'+selected.icon.replace(/^\.\.\//,''),104,79),settings=el('div','editor-unit-form-settings');
       function formRow(label,id){const row=el('div','editor-unit-form-row'),caption=el('span','editor-unit-form-label',label),buttons=el('div','tabs editor-unit-forms');buttons.id=id;buttons.setAttribute('role','group');buttons.setAttribute('aria-label',label);row.append(caption,buttons);settings.append(row);return buttons;}
       const unlockButtons=formRow('해금','editorUnitUnlock'),applyButtons=formRow('적용 형태','editorUnitAppliedForm');
-      function refreshForms(){for(let i=0;i<forms.length;i++){unlockButtons.children[i].setAttribute('aria-pressed',String(forms[i].form<=unlocked));applyButtons.children[i].disabled=forms[i].form>unlocked;applyButtons.children[i].setAttribute('aria-pressed',String(forms[i].form===form));}icon.src='../'+forms.find(entry=>entry.form===form).icon.replace(/^\.\.\//,'');}
+      function refreshForms(){buildEditor?.refresh();for(let i=0;i<forms.length;i++){unlockButtons.children[i].setAttribute('aria-pressed',String(forms[i].form<=unlocked));applyButtons.children[i].disabled=forms[i].form>unlocked;applyButtons.children[i].setAttribute('aria-pressed',String(forms[i].form===form));}icon.src='../'+forms.find(entry=>entry.form===form).icon.replace(/^\.\.\//,'');}
       for(const entry of forms){const unlockButton=el('button','',`${entry.form}단`),applyButton=el('button','',`${entry.form}단`);unlockButton.type=applyButton.type='button';unlockButton.addEventListener('click',()=>{unlocked=entry.form;if(form>unlocked)form=unlocked;refreshForms();});applyButton.addEventListener('click',()=>{form=entry.form;refreshForms();});unlockButtons.append(unlockButton);applyButtons.append(applyButton);}
       refreshForms();preview.append(icon,settings);head.append(preview);root.append(head);
       if(!adding){
@@ -100,11 +230,13 @@
         }
         refreshPlusLimit();row.append(caption,buttons);controls.append(row);
       }
+      buildEditor=unitBuildEditor(root,unit,()=>form);
       if(adding){const back=el('button','action','다른 캐릭터');back.type='button';back.addEventListener('click',addUnitEditor);root.append(back);}
     },()=>{
       if(adding&&account.units.some(value=>value.id===unit.id))throw new Error('이미 보유한 캐릭터입니다.');
       unit.level=Number(base.value);unit.plus=Number(plus.value);unit.unlockedForm=unlocked;unit.highestForm=unlocked;unit.displayForm=form;
       if(caps)unit.plusRegion=plusRegion;
+      if(buildEditor)unit.build=buildEditor.read();
       if(adding)account.units.push(unit);renderUnits();editorFocus=`.owned-entry[data-unit-id="${unit.id}"] .nyancombo-member`;
     },adding&&!$('showUnownedUnits').checked?'#addOwnedUnit':`.owned-entry[data-unit-id="${unit.id}"] .nyancombo-member`);
   }
@@ -241,16 +373,71 @@
     dialog.addEventListener('close',()=>{if(dialog.open)return;editorController?.abort();editorController=null;$('accountTooltip').hidden=true;document.body.append($('accountTooltip'));editorSequence++;editorApply=null;$('editorContent').replaceChildren();(document.querySelector(editorFocus)||$('editAccount')).focus({preventScroll:true});});
   }
 
+  function ownedTalentLevel(unit, talent) {
+    const level = unit.build
+      ? unit.build.talents[talent.group]
+      : unit.talents?.find(item => item.id === talent.abilityId)?.level;
+    return Number.isInteger(level) && level >= 0 && level <= talent.maxLevel ? level : 0;
+  }
+
+  function appendOwnedSummary(entry, unit) {
+    const spec = metadata.unitBuilds?.units[unit.id];
+    if (!spec) return;
+    const summary = el('div', 'owned-summary');
+    summary.setAttribute('role', 'group');
+    const details = [];
+    for (const [kind, name] of [['normal', '본능'], ['ultra', '초본능']]) {
+      const talents = spec.talents.filter(item => item.kind === kind);
+      if (!talents.length) continue;
+      const line = el('span', 'summary-line ' + kind);
+      line.setAttribute('aria-hidden', 'true');
+      const levels = talents.map(talent => ownedTalentLevel(unit, talent));
+      const learned = talents.flatMap((talent, index) =>
+        levels[index] ? [talent.label + '  ' + levels[index] + '/' + talent.maxLevel] : []
+      );
+      details.push(name + '  ' + learned.length + '/' + talents.length, ...learned);
+      for (const level of levels) {
+        line.append(el('span', level ? '' : 'locked', level || '–'));
+      }
+      summary.append(line);
+    }
+    const slots = el('span', 'summary-orbs');
+    slots.setAttribute('aria-hidden', 'true');
+    const options = metadata.unitBuilds.orbs;
+    for (let index = 0; index < spec.slots; index++) {
+      const id = unit.build?.orbs[index];
+      const item = Number.isInteger(id) && options.items.find(orb => orb.id === id);
+      const slot = el('span', 'summary-orb');
+      const label = (index + 1) + '번 구슬 · ';
+      if (item) {
+        const attr = options.attributes.find(row => row.id === item.attributeId);
+        const effect = options.contents.find(row => row.id === item.contentId);
+        const grade = options.grades.find(row => row.id === item.gradeId);
+        details.push(label + attr.label + ' ' + effect.label + ' ' + grade.label);
+        slot.append(image('../img/orb/' + (30000 + id) + '.png', 25, 25));
+      } else {
+        details.push(label + '미장착');
+        slot.classList.add('empty-slot');
+      }
+      slots.append(slot);
+    }
+    if (slots.childElementCount) summary.append(slots);
+    summary.setAttribute('aria-label', entry.querySelector('.nyancombo-member').dataset.tooltip + ' · ' + details.join(', '));
+    entry.append(summary);
+  }
+
   function renderUnits(){
     const root=$('ownedUnits');root.replaceChildren();const lookup=new Map(),groups=new Map();
     for(const entry of catalog.entries){if(!lookup.has(entry.id))lookup.set(entry.id,[]);lookup.get(entry.id).push(entry);}
-    const owned=new Map(account.units.map(unit=>[unit.id,unit]));let displayed=account.units.map(unit=>({unit,missing:false}));
-    if($('showUnownedUnits').checked){
-      const all=unitOptions().filter(definition=>!summonedUnitIds.has(definition.id));
-      displayed=window.NyankoUnitGuide.pages(all,catalog.rarities,encyclopedia,'encyclopedia').flatMap(page=>page.entries.map(definition=>({unit:owned.get(definition.id)||{id:definition.id},missing:!owned.has(definition.id)})));
-    }
-    for(const {unit,missing} of displayed){
-      if(summonedUnitIds.has(unit.id))continue;
+    const owned=new Map(account.units.map(unit=>[unit.id,unit]));
+    const showUnowned=$('showUnownedUnits').checked;
+    const showBuilds = $('showUnitBuilds').checked;
+    root.classList.toggle('show-unit-builds', showBuilds);
+    const visible=unitOptions().filter(({id})=>!summonedUnitIds.has(id)&&(showUnowned||owned.has(id)));
+    const pages=window.NyankoUnitGuide.pages(visible,catalog.rarities,encyclopedia,'encyclopedia');
+    for(const {id} of pages.flatMap(page=>page.entries)){
+      const missing=!owned.has(id);
+      const unit=owned.get(id)||{id};
       const all=(lookup.get(unit.id)||[]).sort((a,b)=>a.form-b.form);if(!all.length)continue;
       const selected=missing?all[0]:all.find(entry=>entry.form===unitForm(unit,all)),rarity=all[0].rarity;
       if(!groups.has(rarity))groups.set(rarity,el('div','nyancombo-members'));
@@ -264,11 +451,13 @@
         }
         link.href=`../unit/unit${String(unit.id).padStart(3,'0')}.html?${params}`;
       }link.dataset.tooltip=selected.name;link.setAttribute('aria-label',`${selected.name} · ${selected.form}단${missing?' · 미보유':''}`);
-      entry.append(link,el('p','owned-level',missing?'미보유':`Lv.${unit.level}${unit.plus?'+'+unit.plus:''}`));if(editing){link.type='button';link.addEventListener('click',()=>missing?unitEditor(clone(savedAccount.units.find(value=>value.id===unit.id)||{id:unit.id,level:1,plus:0,highestForm:1,raw:{currentForm:0,unlockedForms:0,fourthForm:0},talents:[]}),true):unitEditor(unit));}groups.get(rarity).append(entry);
+      entry.append(link,el('p','owned-level',missing?'미보유':`Lv.${unit.level}${unit.plus?'+'+unit.plus:''}`));
+      if (showBuilds && !missing) appendOwnedSummary(entry, unit);
+      if(editing){link.type='button';link.addEventListener('click',()=>missing?unitEditor(clone(savedAccount.units.find(value=>value.id===unit.id)||{id:unit.id,level:1,plus:0,highestForm:1,raw:{currentForm:0,unlockedForms:0,fourthForm:0},talents:[]}),true):unitEditor(unit));}groups.get(rarity).append(entry);
     }
     root.classList.add('required-unit-groups');
     for(const rarity of [...groups.keys()].sort((a,b)=>catalog.rarities.indexOf(a)-catalog.rarities.indexOf(b)))root.append(raritySection(rarity,groups.get(rarity)));
-    if(editing&&!$('showUnownedUnits').checked){const row=el('div','nyancombo-members'),entry=el('div','owned-entry'),button=el('button','nyancombo-member'),frame=el('span','nyancombo-member-image');button.id='addOwnedUnit';button.type='button';button.setAttribute('aria-label','캐릭터 추가');frame.append(el('span','unit-add-plus','+'));button.append(frame);button.addEventListener('click',addUnitEditor);entry.append(button);row.append(entry);root.append(row);}
+    if(editing&&!showUnowned){const row=el('div','nyancombo-members'),entry=el('div','owned-entry'),button=el('button','nyancombo-member'),frame=el('span','nyancombo-member-image');button.id='addOwnedUnit';button.type='button';button.setAttribute('aria-label','캐릭터 추가');frame.append(el('span','unit-add-plus','+'));button.append(frame);button.addEventListener('click',addUnitEditor);entry.append(button);row.append(entry);root.append(row);}
     if(!groups.size&&!editing)root.append(el('p','empty collection-empty','보유 캐릭터가 없습니다.'));$('ownedCount').textContent=`${account.units.filter(unit=>!summonedUnitIds.has(unit.id)).length}종`;
   }
   function renderMedals(){
@@ -406,7 +595,19 @@
     for(const[i,f]of metadata.stories.entries()){const b=el('button','treasure-category-tab',`${f.label} 보물`);b.type='button';b.dataset.index=i;b.addEventListener('click',()=>renderTreasures(i));tabs.append(b);}renderTreasures();
   }
   function tooltips(){const tip=$('accountTooltip');if(!tip)return;let tooltipScrollFrame=0;
-    function show(target){const n=target.closest('[data-tooltip]');if(!n||n.classList.contains('treasure-slot'))return;tip.classList.toggle('filter-chip-tooltip',n.classList.contains('icon-chip'));tip.textContent=n.dataset.tooltip;tip.hidden=false;const r=n.getBoundingClientRect(),z=Number(getComputedStyle(document.body).zoom)||1;tip.style.left=`${Math.max(8,Math.min(r.left,innerWidth-tip.getBoundingClientRect().width-12))/z}px`;tip.style.top=`${Math.max(8,r.top-tip.getBoundingClientRect().height-8)/z}px`;}
+    function show(target) {
+      const anchor = target.closest('[data-tooltip]');
+      if (!anchor || anchor.classList.contains('treasure-slot')) return;
+      tip.classList.toggle('filter-chip-tooltip', anchor.classList.contains('icon-chip'));
+      tip.textContent = anchor.dataset.tooltip;
+      tip.hidden = false;
+      const rect = anchor.getBoundingClientRect();
+      const zoom = Number(getComputedStyle(document.body).zoom) || 1;
+      const width = tip.getBoundingClientRect().width;
+      tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 12)) / zoom + 'px';
+      const height = tip.getBoundingClientRect().height;
+      tip.style.top = Math.max(8, rect.top - height - 8) / zoom + 'px';
+    }
     document.addEventListener('pointerover',e=>show(e.target));document.addEventListener('focusin',e=>show(e.target));document.addEventListener('pointerout',()=>tip.hidden=true);document.addEventListener('focusout',()=>tip.hidden=true);addEventListener('scroll',()=>{
         tip.hidden=true;if(!$('profileEditor')?.open)return;
         cancelAnimationFrame(tooltipScrollFrame);tooltipScrollFrame=requestAnimationFrame(()=>{
@@ -432,7 +633,7 @@
     $('accountTooltip').hidden=true;
   }
   function initPanels(){
-    for(const [id,render] of [['showUnownedUnits',renderUnits],['showUnownedMedals',renderMedals]]){
+    for(const [id,render] of [['showUnitBuilds',renderUnits],['showUnownedUnits',renderUnits],['showUnownedMedals',renderMedals]]){
       $(id).addEventListener('change',()=>{if(account)render();});
     }
     let active;
@@ -447,6 +648,7 @@
     $('deleteAccount').disabled=saving;
     $('syncAccount').disabled=!account||editing||saving;
     $('profileAvatar').disabled=!account||!editing||saving;
+    $('showUnitBuilds').disabled = !account;
     $('showUnownedUnits').disabled=!account;
     $('showUnownedMedals').disabled=editing||ownedMedalIds(account)===null||!medalCatalog;
     document.body.dataset.editing=String(editing);$('editAccount').textContent=editing?'취소':'수정';$('editAccount').disabled=!account||saving;$('saveAccount').disabled=!editing||saving;
@@ -477,11 +679,16 @@
       if(saving)return;saving=true;updateActions();dialog.focus();status('saveError','');
       try{
         const units=account.units.map(unit=>({id:unit.id,level:unit.level,plus:unit.plus,form:unitForm(unit),unlockedForm:unitUnlockedForm(unit),
+          ...(unit.build?{build:unit.build}:{}),
           ...(unit.plusRegion&&unitPlusLimits?.limitsFor(unit.id)?{plusRegion:unit.plusRegion}:{})}));
         const result=await api('/api/account/save',{revision,units,treasures:account.treasures,passives:account.passives.map(({id,level,plus})=>({id,level,plus})),...editPatches()});
         const before=new Map(savedAccount.units.map(unit=>[unit.id,unit.plusRegion]));
         for(const unit of result.account.units)if(unit.plusRegion&&unit.plusRegion!==before.get(unit.id))unitPlusLimits?.setRegion(unit.id,unit.plusRegion);
         savedAccount=clone(result.account);editing=false;renderAccount(clone(savedAccount),result.revision);dialog.close();status('editStatus','저장했습니다.');
+        if(window.NyankoAccountDefaults.active()){
+          try{window.NyankoAccountDefaults.apply(savedAccount,metadata);}
+          catch(_){status('editStatus','저장했지만 DB 연동을 갱신하지 못했습니다.',true);}
+        }
       }
       catch(error){status('saveError',error.message,true);if(error.status===401)location.assign('login.html');}
       finally{saving=false;updateActions();}

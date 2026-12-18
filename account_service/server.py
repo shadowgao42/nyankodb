@@ -587,6 +587,46 @@ def account():
                             'nickname': (members[0].get('nickname') if members else None) or user.get('user_metadata', {}).get('display_name', '')},
                     'account': profile, 'revision': revision(profile) if profile else None})
 
+def validate_unit_build(unit, metadata):
+    catalog = metadata.get('unitBuilds', {})
+    spec = catalog.get('units', {}).get(str(unit['id']))
+    build = unit['build']
+    if not spec or not isinstance(build, dict) or set(build) != {'talents', 'orbs'}:
+        raise PublicError('본능 설정을 확인해 주세요.')
+    levels, slots = build['talents'], build['orbs']
+    groups = {str(t['group']): t for t in spec['talents']}
+    if not isinstance(levels, dict) or set(levels) - groups.keys():
+        raise PublicError('캐릭터의 본능 종류를 확인해 주세요.')
+    form = spec['forms'].get(str(unit.get('form')), spec['forms'].get('3', {}))
+    traits, abilities = set(form.get('traits', [])), set(form.get('abilities', []))
+    for key, level in levels.items():
+        talent = groups[key]
+        if type(level) is not int or not 0 <= level <= talent['maxLevel']:
+            raise PublicError('본능 레벨 범위를 확인해 주세요.')
+        if level:
+            traits.update(talent['traits'])
+            abilities.add(talent['ability'])
+    if not isinstance(slots, list) or len(slots) != spec['slots']:
+        raise PublicError('본능 구슬 슬롯 수를 확인해 주세요.')
+    options = catalog['orbs']
+    occupied = set()
+    for orb_id in slots:
+        if orb_id is None:
+            continue
+        if type(orb_id) is not int:
+            raise PublicError('본능 구슬을 확인해 주세요.')
+        item = next((row for row in options['items'] if row['id'] == orb_id), None)
+        if not item:
+            raise PublicError('본능 구슬을 확인해 주세요.')
+        content = next(row for row in options['contents'] if row['id'] == item['contentId'])
+        needed = next(row['traitKeys'] for row in options['attributes'] if row['id'] == item['attributeId'])
+        if content['abilityKey'] and (content['abilityKey'] not in abilities or not needed or not traits.issuperset(needed)):
+            raise PublicError('해당 캐릭터에 장착할 수 없는 구슬입니다.')
+        if not content['stackable'] and content['id'] in occupied:
+            raise PublicError('중복 장착할 수 없는 구슬입니다.')
+        occupied.add(content['id'])
+
+
 def validate_edits(profile, data, metadata):
     """Allowlisted manual collection edits; raw source/auth fields stay immutable."""
     fields = {'revision', 'units', 'treasures', 'passives'}
@@ -603,12 +643,14 @@ def validate_edits(profile, data, metadata):
     expected = {u['id']: u for u in profile['units']}
     seen = set()
     for u in units:
-        if not isinstance(u, dict) or set(u) - {'plusRegion'} not in ({'id','level','plus'}, {'id','level','plus','form'}, {'id','level','plus','form','unlockedForm'}) or type(u['id']) is not int or u['id'] not in available or u['id'] in seen:
+        if not isinstance(u, dict) or set(u) - {'plusRegion', 'build'} not in ({'id','level','plus'}, {'id','level','plus','form'}, {'id','level','plus','form','unlockedForm'}) or type(u['id']) is not int or u['id'] not in available or u['id'] in seen:
             raise PublicError('캐릭터 정보를 확인해 주세요.')
         if 'form' in u and (type(u['form']) is not int or u['form'] not in forms[u['id']]):
             raise PublicError('존재하는 캐릭터 형태를 선택해 주세요.')
         if 'unlockedForm' in u and (type(u['unlockedForm']) is not int or u['unlockedForm'] not in forms[u['id']] or u['form'] > u['unlockedForm']):
             raise PublicError('해금한 형태 중 적용 형태를 선택해 주세요.')
+        if 'build' in u:
+            validate_unit_build(u, metadata)
         seen.add(u['id'])
         limits = metadata['unitLimits'].get(str(u['id']))
         if not limits:
@@ -642,6 +684,8 @@ def validate_edits(profile, data, metadata):
     for u in result['units']:
         new = next(value for value in units if value['id'] == u['id'])
         u.update(level=new['level'], plus=new['plus'])
+        if 'build' in new:
+            u['build'] = copy.deepcopy(new['build'])
         if 'plusRegion' in new:
             u['plusRegion'] = new['plusRegion']
         if 'form' in new:

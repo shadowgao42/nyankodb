@@ -23,7 +23,16 @@
     if(v.passives?.study)s.passives={...s.passives,study:copy(v.passives.study)};
     write(unitKey,u);write(enemyKey,e);write(stageKey,s);
     const id=currentUnit(),levels=id&&v.units[String(Number(id))];
-    if(levels){const k=`nyanko-db:unit:${Number(id)}:display-state:v1`;write(k,{...read(k),levels:copy(levels)});}
+    if(levels){
+      const k=`nyanko-db:unit:${Number(id)}:display-state:v1`,state=read(k);
+      const build=v.builds?.[Number(id)];
+      state.levels=copy(levels);
+      if(build&&!/^[0-3]{9}$/.test(new URLSearchParams(location.search).get('ft')||'')){
+        state.talents=copy(build.talents);state.orbs=copy(build.orbs);
+        delete state.orbDrafts;
+      }
+      write(k,state);
+    }
   }
   const notify=k=>window.dispatchEvent(new StorageEvent('storage',{key:k}));
   function input(id,value){const n=document.getElementById(id);if(!n||n.disabled)return;n.value=String(value);n.dispatchEvent(new Event('input',{bubbles:true}));}
@@ -58,6 +67,23 @@
       write(k,{...old,chapters});
     }
   }
+  // The calculator normally restores these fields once, during page startup.
+  function refreshBuild(build){
+    if(typeof selectedTalentLevels==='undefined'||typeof selectedOrbIds==='undefined')return;
+    for(const t of unitData.talents){
+      const level=build?.talents?.[t.group];
+      selectedTalentLevels.set(String(t.group),validNumber(level)&&level<=t.maxLevel?level:0);
+    }
+    selectedOrbIds.forEach((_,slot)=>{
+      clearOrbDraft(slot);
+      const id=build?.orbs?.[slot];
+      if(validNumber(id)&&orbItemsById.has(String(id))){
+        selectedOrbIds[slot]=id;
+        setOrbDraftFromRecord(slot,orbRecord(orbItemsById.get(String(id))));
+      }
+    });
+    syncTalentControls();
+  }
   function refresh(v=snapshot()){
     if(!v)return;
     prime(v);
@@ -67,7 +93,11 @@
       if(typeof applyFixedPreset==='function')applyFixedPreset();
       if(typeof renderTreasureSettings==='function')renderTreasureSettings();
       const levels=v.units[String(Number(currentUnit()))];
-      if(levels&&!(typeof fixedPreset!=='undefined'&&fixedPreset)){input('baseLevelNumber',levels.baseLevel);input('plusLevelNumber',levels.plusLevel);}
+      if(levels&&!(typeof fixedPreset!=='undefined'&&fixedPreset)){
+        const build=v.builds?.[Number(currentUnit())];
+        if(build)refreshBuild(build);
+        input('baseLevelNumber',levels.baseLevel);input('plusLevelNumber',levels.plusLevel);
+      }
       else if(typeof updateStats==='function')updateStats(document.getElementById('baseLevelNumber')?.value,document.getElementById('plusLevelNumber')?.value);
     }else if(stageData()){
       seedStage(v,stageData());notify(stageKey);
@@ -82,7 +112,7 @@
     }
   }
   function create(profile,metadata){
-    const treasures={},units={},passives={};
+    const treasures={},units={},builds={},passives={};
     for(const family of metadata.stories)for(const item of family.items){
       if(!item.calculatorKey)continue;
       const chapters=item.chapters.map((slots,c)=>slots.map(slot=>profile.treasures[family.saveIndices[c]]?.[slot.resourceIndex]));
@@ -90,6 +120,15 @@
     }
     for(const unit of profile.units){
       if(!validNumber(unit.id)||!validNumber(unit.level,1)||!validNumber(unit.plus))continue;
+      const spec=metadata.unitBuilds?.units[unit.id];
+      if(spec&&(unit.build||unit.talents?.length)){
+        const talents={};
+        for(const t of spec.talents){
+          const value=unit.build?unit.build.talents[t.group]:unit.talents.find(v=>v.id===t.abilityId)?.level;
+          if(validNumber(value,1)&&value<=t.maxLevel)talents[t.group]=value;
+        }
+        builds[unit.id]={talents,orbs:Array.from({length:spec.slots},(_,i)=>unit.build?.orbs[i]??null)};
+      }
       const caps=metadata.unitLimits?.[String(unit.id)]?.maxPlusByRegion;
       const explicit=unit.plusRegion==='kr'||unit.plusRegion==='jp';
       const region=caps?(explicit?unit.plusRegion:caps.kr<unit.plus&&unit.plus<=caps.jp?'jp':null):null;
@@ -99,10 +138,10 @@
       const p=profile.passives?.find(p=>p.id===id);if(p&&validNumber(p.level,1)&&validNumber(p.plus))passives[name]={baseLevel:p.level,plusLevel:p.plus};
     }
     const ids=new Map((window.NYANKODB_SEARCH_CATALOG?.entries||[]).filter(e=>e.kind==='stage').map(e=>[e.href,e.id]));
-    return {version:1,generation:crypto.randomUUID(),units,treasures,passives,storyTreasures:copy(profile.treasures),hasClearedStages:Array.isArray(profile.clearedStages),clearedStages:(profile.clearedStages||[]).map(({href,count,crown,chapter,cleared})=>({href,id:String(ids.get(href)??''),count,crown,...(chapter===undefined?{}:{chapter}),...(cleared===true?{cleared:true}:{})}))};
+    return {version:1,generation:crypto.randomUUID(),units,builds,treasures,passives,storyTreasures:copy(profile.treasures),hasClearedStages:Array.isArray(profile.clearedStages),clearedStages:(profile.clearedStages||[]).map(({href,count,crown,chapter,cleared})=>({href,id:String(ids.get(href)??''),count,crown,...(chapter===undefined?{}:{chapter}),...(cleared===true?{cleared:true}:{})}))};
   }
   function resetStoredSettings(){
-    const keys=Object.keys(localStorage),before=new Map();
+    const keys=Object.keys(localStorage),before=new Map(),builds=snapshot()?.builds||{};
     function save(k,value){before.set(k,localStorage.getItem(k));if(value===null)localStorage.removeItem(k);else write(k,value);}
     function dropPassive(value,name){if(value.passives&&typeof value.passives==='object')delete value.passives[name];}
     try{
@@ -112,6 +151,9 @@
         if(unit||enemy||k===stageKey){
           const value=read(k);delete value.treasures;
           if(unit){dropPassive(value,'research');if(k!==unitKey)delete value.levels;}
+          if(unit&&builds[k.split(':')[2]]){
+            delete value.talents;delete value.orbs;delete value.orbDrafts;
+          }
           if(enemy)delete value.accounting;
           if(k===stageKey)dropPassive(value,'study');
           save(k,value);
@@ -129,9 +171,10 @@
       throw error;
     }
   }
-  function resetView(){
+  function resetView(resetBuild){
     if(currentUnit()!==undefined){
       if(typeof fixedPreset!=='undefined'&&fixedPreset)return;
+      if(resetBuild)refreshBuild(null);
       document.getElementById('treasureResetButton')?.click();
       if(typeof currentData!=='undefined'){
         const url=new URL(location.href);url.searchParams.delete('level');url.searchParams.delete('plus');
@@ -150,12 +193,13 @@
       document.getElementById('treasure-reset')?.click();
     }
   }
-  let seenGeneration=read(key).generation;
+  const hasBuild=()=>Boolean(snapshot()?.builds?.[Number(currentUnit())]);
+  let seenGeneration=read(key).generation,linkedBuild=hasBuild();
   function changed(){
     const value=read(key);
-    if(value.disabled===true&&value.generation!==seenGeneration)resetView();
+    if(value.disabled===true&&value.generation!==seenGeneration)resetView(linkedBuild);
     else if(snapshot())refresh();
-    seenGeneration=value.generation;
+    seenGeneration=value.generation;linkedBuild=hasBuild();
     window.dispatchEvent(new Event('nyanko-account-defaults-changed'));
   }
 
@@ -171,7 +215,7 @@
         if(regions)for(const [unitId,levels] of Object.entries(v.units)){
           if(levels.plusRegion)regions.setRegion(Number(unitId),levels.plusRegion);
         }
-        localStorage.setItem(key,JSON.stringify(v));refresh(v);seenGeneration=v.generation;window.dispatchEvent(new Event('nyanko-account-defaults-changed'));
+        localStorage.setItem(key,JSON.stringify(v));refresh(v);seenGeneration=v.generation;linkedBuild=hasBuild();window.dispatchEvent(new Event('nyanko-account-defaults-changed'));
       }
       catch(error){
         // A failed storage write must not leave a newly enabled snapshot behind.
@@ -225,7 +269,10 @@
     header.setAttribute("aria-label", "냥코DB 메뉴");
     header.innerHTML = `
       <div class="gnb-leading">
-      <a class="db-brand gnb-brand" id="homeLink" aria-label="냥코DB 홈">냥코<span>DB</span></a>
+      <div class="gnb-identity">
+        <a class="db-brand gnb-brand" id="homeLink" aria-label="냥코DB 홈">냥코<span>DB</span></a>
+        <span class="gnb-link-status" role="status" hidden><span aria-hidden="true">↻</span>연동중</span>
+      </div>
       <nav class="gnb-menu" aria-label="냥코DB 메뉴">
         <a class="gnb-menu-link gnb-desktop-link" data-section="home"><span class="nyanko-bottom-navigation-icon" aria-hidden="true"></span><span>홈</span></a>
         <span class="gnb-sidebar-divider" aria-hidden="true"></span>
@@ -254,6 +301,12 @@
       <button type="button" class="gnb-auth" data-auth-pending="true" aria-hidden="true" disabled></button>
       </div>`;
     header.querySelector(".gnb-brand").href = new URL("index.html", root).href;
+    const linkStatus = header.querySelector(".gnb-link-status");
+    const updateLinkStatus = () => {
+      linkStatus.hidden = !window.NyankoAccountDefaults.active();
+    };
+    updateLinkStatus();
+    window.addEventListener("nyanko-account-defaults-changed", updateLinkStatus);
     for (const link of header.querySelectorAll(".gnb-menu-link")) {
       const section = link.dataset.section;
       const path = section === "home" ? "index.html" : section === "mypage" ? "mypage/" : `${section}/index.html`;
