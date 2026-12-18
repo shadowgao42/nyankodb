@@ -60,6 +60,7 @@
   min-width:62px; padding:7px 10px; border:0; border-radius:8px; color:#aeb9c8;
   background:transparent; font-family:inherit; font-size:12px; font-weight:800; line-height:normal;
 }
+#accountTabs button[data-panel="settingsPanel"] {margin-inline-start:auto}
 #accountTabs button[aria-pressed=true] {color:#fff; background:var(--accent); box-shadow:0 4px 12px rgba(255,91,45,.22)}
 #accountTabs button:focus-visible {outline:revert; outline-offset:revert}
 .account-details{margin-top:18px}
