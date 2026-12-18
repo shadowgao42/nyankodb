@@ -5,7 +5,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 180,
-      "excludeFiles": "{img/**,stage/**,enemy/**,item/**,music/**,misc/**,update/**,event/**,.github/**,docs/**,unit/*.html,unit/*.css}"
+      "excludeFiles": "{img/**,stage/**,enemy/**,item/**,music/**,misc/**,update/**,event/**,.github/**,docs/**,unit/*.html,unit/*.css,account_service/transfer_worker.py,account_service/raw_viewer_core.py,account_service/parse_worker.py,account_service/vendor/**}"
     }
   },
   "rewrites": [

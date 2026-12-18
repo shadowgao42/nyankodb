@@ -10,8 +10,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
-import sys
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
@@ -818,7 +816,7 @@ def save_account():
         updated = validate_edits(current, request.get_json(), metadata)
         envelope.setdefault('sourceProfile', copy.deepcopy(current))
         envelope['profile'] = updated
-        # A concurrent first save or transfer must win over this stale, empty base.
+        # A concurrent first save must win over this stale, empty base.
         status, result = api(object_path(uid), 'POST', seal(json.dumps(envelope).encode(), 'account:' + uid),
                              admin=True, binary=True, upsert=not creating)
         if creating and (status == 409 or (status == 400 and isinstance(result, dict)
@@ -830,76 +828,6 @@ def save_account():
     finally:
         with gate:
             import_locks.discard(uid)
-
-def parse(raw):
-    result = subprocess.run([sys.executable, str(ROOT / 'parse_worker.py')], input=raw,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, cwd=ROOT)
-    if result.returncode or len(result.stdout) > 2 * 1024 * 1024:
-        raise PublicError('지원하는 한국판 15.7.0 세이브인지 확인해 주세요.', 422)
-    return json.loads(result.stdout)
-
-def fetch_transfer(code, pin):
-    """One child per request; secrets never appear in argv, files or diagnostics."""
-    payload = bytearray(json.dumps({'code': code, 'pin': pin}).encode())
-    code = pin = None
-    try:
-        result = subprocess.run([sys.executable, str(ROOT / 'transfer_worker.py')], input=payload,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=110, cwd=ROOT)
-        if result.returncode == 22:
-            raise PublicError('게임 데이터를 받지 못했습니다. 이어하기 코드와 인증번호를 확인해 주세요.', 422)
-        if result.returncode == 23 or len(result.stdout) > 4 * 1024 * 1024:
-            raise PublicError('지원하는 세이브 크기를 초과했습니다.', 422)
-        if result.returncode or not result.stdout:
-            raise PublicError('게임 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.', 502)
-        return result.stdout
-    except subprocess.TimeoutExpired:
-        raise PublicError('게임 서버 응답 시간이 초과됐습니다. 자동 재시도하지 않았습니다.', 504) from None
-    finally:
-        payload[:] = b'\0' * len(payload)
-
-@app.post('/api/account/link')
-def link():
-    uid, _, _ = identity()
-    limit(('link', uid), 3, 600)
-    data = code = pin = raw = None
-    locked = False
-    try:
-        # Do not populate Flask's reusable JSON/body cache with transfer secrets.
-        data = request.get_json(cache=False)
-        if not isinstance(data, dict) or set(data) != {'code', 'pin'} or not all(isinstance(data.get(k), str) for k in ['code', 'pin']):
-            raise PublicError('이어하기 코드와 인증번호를 확인해 주세요.')
-        code, pin = data['code'].strip(), data['pin'].strip()
-        data.clear()
-        if not re.fullmatch(r'[A-Za-z0-9_-]{6,32}', code) or not re.fullmatch(r'[0-9]{4}', pin):
-            raise PublicError('이어하기 코드와 4자리 인증번호를 확인해 주세요.')
-        with gate:
-            if uid in import_locks:
-                raise PublicError('이미 계정 정보를 불러오는 중입니다.', 409)
-            import_locks.add(uid)
-            locked = True
-        raw = fetch_transfer(code, pin)
-        code = pin = None
-        received = datetime.now(timezone.utc).isoformat()
-        profile = parse(raw)
-        raw = None
-        profile['receivedAt'] = received
-        profile['linkedAt'] = datetime.now(timezone.utc).isoformat()
-        # Replace the entire prior envelope (including sourceProfile/manual edits).
-        # Persist only allowlisted gameplay data; raw saves may contain game credentials.
-        encrypted = seal(json.dumps({'profile': profile}).encode(), 'account:' + uid)
-        status, _ = api(object_path(uid), 'POST', encrypted, admin=True, binary=True)
-        if status not in (200, 201):
-            raise PublicError('계정 데이터를 저장하지 못했습니다. 다시 시도해 주세요.', 502)
-        return jsonify({'ok': True, 'account': profile, 'revision': revision(profile)})
-    finally:
-        if isinstance(data, dict):
-            data.clear()
-        code = pin = raw = data = None
-        request.__dict__.pop('_cached_data', None)
-        request._cached_json = (None, None)
-        if locked:
-            with gate:
-                import_locks.discard(uid)
 
 @app.get('/')
 @app.get('/<path:path>')
