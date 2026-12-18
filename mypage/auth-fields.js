@@ -3,21 +3,20 @@
   'use strict';
   const $=id=>document.getElementById(id);
   function availability(api,field,input,button,message){
-    let version=0,checked='',timer;
+    let version=0,checked='';
     function show(text,error=false){
       message.textContent=text;
       message.dataset.error=String(error);
     }
     function reset(){
-      clearTimeout(timer);
       version++;
       checked='';
       button.disabled=false;
       show('');
     }
     const value=()=>input.value.trim();
+    const label=field==='username'?'아이디':'닉네임';
     async function check(){
-      clearTimeout(timer);
       const id=++version, name=value();
       checked='';
       if(!name||!input.checkValidity()||name.length<input.minLength){
@@ -29,7 +28,6 @@
       try{
         const result=await api('/api/auth/availability',{field,value:name});
         if(id!==version||name!==value())return false;
-        const label=field==='username'?'아이디':'닉네임';
         if(result.available===true){
           checked=name;
           show('사용 가능한 '+label+'입니다.');
@@ -41,12 +39,17 @@
       }finally{if(id===version)button.disabled=false;}
       return false;
     }
-    input.addEventListener('input',event=>{
-      reset();
-      if(!event.isComposing&&value().length>=input.minLength&&input.checkValidity())timer=setTimeout(check,550);
-    });
+    function requireChecked(){
+      if(checked&&checked===value())return true;
+      if(!button.disabled){
+        if(!message.textContent||checked)show(label+' 중복 확인을 해 주세요.',true);
+        button.focus();
+      }
+      return false;
+    }
+    input.addEventListener('input',reset);
     button.addEventListener('click',check);
-    return {reset,check,valid:()=>!!checked&&checked===value()};
+    return {reset,requireChecked};
   }
   window.NyankoAuthFields={availability};
 })();

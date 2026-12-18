@@ -90,14 +90,8 @@
   }
 
   let checks;
-  async function namesAvailable(){
-    for(const [field,check] of Object.entries(checks)){
-      if(!check.valid()&&!await check.check()){
-        $(field).focus();
-        return false;
-      }
-    }
-    return Object.values(checks).every(check=>check.valid());
+  function namesAvailable(){
+    return checks.username.requireChecked()&&checks.nickname.requireChecked();
   }
   function validPassword(){
     if($('password').value===$('confirmPassword').value)return true;
@@ -110,7 +104,7 @@
     if(!pending&&(!form.reportValidity()||!validPassword()))return;
     busy=true;
     updateButtons();
-    if(!pending&&!await namesAvailable()){busy=false;updateButtons();return;}
+    if(!pending&&!namesAvailable()){busy=false;updateButtons();return;}
     const fields=['username','email','nickname','password','confirmPassword'].map($);
     for(const input of fields)input.readOnly=true;
     status('인증코드를 발송하고 있습니다.');
@@ -167,7 +161,7 @@
         return;
       }
       if(signup){
-        if(!await namesAvailable()){status('아이디와 닉네임을 확인해 주세요.',true);return;}
+        if(!namesAvailable()){status('아이디와 닉네임을 확인해 주세요.',true);return;}
         const payload={username:$('username').value,nickname:$('nickname').value};
         if(passwordEdited)payload.password=$('password').value;
         if(!emailVerified)payload.code=$('emailCode').value;

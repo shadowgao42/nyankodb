@@ -2,6 +2,20 @@
   'use strict';
   const $=id=>document.getElementById(id);
   let mode='username',busy=false,deadline=0,timer,recipient='';
+  const cooldowns=new Map();
+  let cooldownTimer;
+  function updateSend(){
+    clearTimeout(cooldownTimer);
+    const now=Date.now();
+    for(const [key,end] of cooldowns)if(end<=now)cooldowns.delete(key);
+    const end=cooldowns.get($('email').value.trim().toLowerCase());
+    const seconds=end?Math.ceil((end-now)/1000):0;
+    const label=mode==='username'?'아이디 메일 받기':deadline?'인증번호 재발송':'인증번호 발송';
+    $('sendRecovery').disabled=busy||seconds>0;
+    $('sendRecovery').textContent=seconds?label+' ('+seconds+'초)':label;
+    if(seconds)cooldownTimer=setTimeout(updateSend,end-now-(seconds-1)*1000);
+    return seconds;
+  }
   function status(text,error=false){
     $('status').textContent=text;
     $('status').dataset.error=String(error);
@@ -16,7 +30,8 @@
   }
   function pending(on){
     busy=on;
-    for(const id of ['sendRecovery','findUsername','findPassword','resetSubmit'])$(id).disabled=on;
+    updateSend();
+    for(const id of ['findUsername','findPassword','resetSubmit'])$(id).disabled=on;
     $('email').readOnly=on;
     if(deadline&&deadline<=Date.now())$('resetSubmit').disabled=true;
   }
@@ -25,7 +40,7 @@
     deadline=0;recipient='';
     $('resetFields').hidden=true;
     $('resetFields').reset();
-    $('sendRecovery').textContent=mode==='username'?'아이디 메일 받기':'인증번호 발송';
+    updateSend();
   }
   function tick(){
     clearTimeout(timer);
@@ -39,7 +54,13 @@
   }
   function select(next){
     if(busy||next===mode)return;
-    mode=next;clearCode();status('');
+    mode=next;
+    clearTimeout(timer);
+    $('resetFields').reset();
+    $('resetFields').hidden=mode!=='password'||!deadline;
+    status('');
+    if(!$('resetFields').hidden)tick();
+    updateSend();
     $('findUsername').setAttribute('aria-pressed',String(mode==='username'));
     $('findPassword').setAttribute('aria-pressed',String(mode==='password'));
     $('email').focus();
@@ -49,19 +70,23 @@
   $('email').addEventListener('input',()=>{clearCode();status('');});
   $('recoverForm').addEventListener('submit',async event=>{
     event.preventDefault();
-    if(busy)return;
+    if(busy||updateSend())return;
     pending(true);status('메일을 요청하고 있습니다.');
     try{
       const email=$('email').value.trim();
-      await api('/api/auth/recover',{email,mode});
+      const result=await api('/api/auth/recover',{email,mode});
+      cooldowns.set(email.toLowerCase(),Date.now()+(result.retryAfter||60)*1000);
+      if(result.retryAfter){
+        status('아이디·비밀번호 찾기는 같은 이메일로 1분에 한 번 요청할 수 있습니다.',true);
+        return;
+      }
       clearCode();
       status('가입한 이메일이라면 안내 메일이 발송됩니다. 메일이 오지 않으면 스팸함을 확인하거나 1분 후 다시 시도해 주세요.');
       if(mode==='password'){
         recipient=email;deadline=Date.now()+600000;
-        $('sendRecovery').textContent='인증번호 재발송';
         $('resetFields').hidden=false;
         tick();$('recoveryCode').focus();
-      $('recoveryCode').scrollIntoView({block:'center'});
+        $('recoveryCode').scrollIntoView({block:'center'});
       }
     }catch(e){status(e.message,true);}
     finally{pending(false);}

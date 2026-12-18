@@ -505,12 +505,12 @@
       event.preventDefault();
       if($('saveNickname').disabled)return;
       status('nicknameResult','');
+      if(!check.requireChecked())return;
       const controls=[rename,$('saveNickname'),$('cancelNickname')];
       for(const button of controls)button.disabled=true;
       input.readOnly=true;
       let saved=false;
       try{
-        if(!check.valid()&&!await check.check())return;
         const result=await api('/api/account/nickname',{nickname:input.value.trim()});
         user.nickname=result.nickname;
         $('accountNickname').textContent=result.nickname;

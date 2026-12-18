@@ -296,6 +296,11 @@ def recover():
     email = email_value(data).lower()
     if data.get('mode') not in ('username', 'password'):
         raise PublicError('찾을 항목을 선택해 주세요.')
+    # Both recovery modes share the same provider cooldown. Apply it to all
+    # addresses in this browser, even when the provider conceals membership.
+    recent = decode_cookie('nyanko_recovery_wait', 'recovery-wait')
+    if recent and recent.get('email') == email:
+        return jsonify({'ok': False, 'retryAfter': max(1, recent['until'] - int(time.time()))})
     reset = data['mode'] == 'password'
     dest = 'https://nyanko.wiki/mypage/' + ('recovery.html' if reset else 'login.html')
     status, _ = api('/auth/v1/recover?' + urlencode({'redirect_to':dest}), 'POST', {'email':email})
@@ -303,6 +308,7 @@ def recover():
         raise PublicError('메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.', 503)
     # The public response must not reveal whether an email belongs to a member.
     response = jsonify({'ok':True})
+    put_cookie(response, 'nyanko_recovery_wait', {'email': email}, 'recovery-wait', 60)
     if reset:
         put_cookie(response,'nyanko_recovery',{'email':email},'recovery',600)
     return response
