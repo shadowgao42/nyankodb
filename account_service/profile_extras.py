@@ -9,13 +9,6 @@ ARRAY_ITEMS = {
 }
 SCALAR_ITEMS = {6:'xp',7:'np',20:'normal_tickets',21:'rare_tickets',22:'catfood',29:'platinum_tickets',
                 105:'leadership',145:'legend_tickets',157:'platinum_shards',212:'hundred_million_ticket'}
-INVENTORY_GROUPS = [
-    ('전투 아이템', ARRAY_ITEMS['battle']),
-    ('티켓', [20,21,157,29,145,212,155,156]),
-    ('진화 재료', [30,31,32,33,34,43,160,41,164,35,36,37,38,39,40,161,42,44,167,168,169,170,171,184,179,180,181,182,183]),
-    ('캣츠아이', ARRAY_ITEMS['eyes']), ('성 재료', ARRAY_ITEMS['materials']),
-    ('기타', [6,7,22,55,56,57,105]),
-]
 
 def inventory_values(save):
     values={str(i):getattr(save,key) for i,key in SCALAR_ITEMS.items()}

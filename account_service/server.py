@@ -23,7 +23,7 @@ from flask import Flask, abort, jsonify, make_response, redirect, request, send_
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 from transport import request as https
-from profile_editing import apply_extras, known_units, stage_rule
+from profile_editing import apply_extras, inventory_groups, known_units, stage_rule
 
 ROOT = Path(__file__).resolve().parent
 PRIVATE = ROOT / '.private'
@@ -313,6 +313,9 @@ def verify_email():
     data = request.get_json()
     if not pending or not isinstance(data, dict):
         raise PublicError('인증 요청이 만료되었습니다. 다시 가입해 주세요.')
+    password = data.get('password')
+    if 'password' in data and (not isinstance(password, str) or not 8 <= len(password) <= 128):
+        raise PublicError('비밀번호는 8~128자로 입력해 주세요.')
     if not pending.get('verified_tokens') and pending.get('code_until', 0) <= time.time():
         return code_expired()
     username = username_value(data.get('username', pending['username']))
@@ -336,6 +339,15 @@ def verify_email():
         put_cookie(response, 'nyanko_signup', {**pending, 'verified_tokens': retained}, 'signup', 600)
         ensure_signup_window(response)
         return response, status_code
+    if password is not None:
+        # Only the verified owner's session can change the password. Never
+        # save an edited password in the pending or retry cookie.
+        try:
+            status, changed = api('/auth/v1/user', 'PUT', {'password': password}, token=tokens['access_token'])
+        except PublicError:
+            return verified_error('비밀번호를 변경하지 못했습니다. 다시 시도해 주세요.', 502)
+        if status != 200 and changed.get('error_code') != 'same_password':
+            return verified_error('비밀번호를 변경하지 못했습니다. 비밀번호를 확인하고 다시 시도해 주세요.', 400)
     status, _ = api('/rest/v1/nyankodb_members', 'POST', {'user_id': user['id'], 'username': username}, admin=True)
     if status == 409:
         member = member_lookup(username)
@@ -407,7 +419,10 @@ def revision(profile):
     return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 def account_metadata():
-    return json.loads((SITE / 'mypage/account-metadata.json').read_text(encoding='utf-8'))
+    metadata = json.loads((SITE / 'mypage/account-metadata.json').read_text(encoding='utf-8'))
+    # Follow the deployed search catalog even between metadata rebuilds.
+    metadata['inventoryGroups'] = inventory_groups(SITE)
+    return metadata
 
 def initial_profile(metadata):
     """Unsaved manual collection, with the same minimum levels as validate_edits."""
@@ -457,7 +472,7 @@ def account():
 def validate_edits(profile, data, metadata):
     """Allowlisted manual collection edits; raw source/auth fields stay immutable."""
     fields = {'revision', 'units', 'treasures', 'passives'}
-    if not isinstance(data, dict) or set(data) - {'profileIcon'} not in (fields, fields | {'inventoryEdits', 'stageEdits'}, fields | {'inventoryEdits', 'stageEdits', 'removedUnitIds'}):
+    if not isinstance(data, dict) or set(data) - {'profileIcon', 'medalEdits'} not in (fields, fields | {'inventoryEdits', 'stageEdits'}, fields | {'inventoryEdits', 'stageEdits', 'removedUnitIds'}):
         raise PublicError('저장할 데이터를 확인해 주세요.')
     if data['revision'] != revision(profile):
         raise PublicError('다른 곳에서 계정 정보가 변경됐습니다. 새로고침 후 다시 수정해 주세요.', 409)
@@ -549,6 +564,20 @@ def validate_edits(profile, data, metadata):
     if 'inventoryEdits' in data:
         apply_extras(result, data, metadata, SITE, PublicError)
     result['calculatedUserRank'] = sum(u['level']+u['plus'] for u in result['units']) + sum(p['level']+p['plus'] for p in result['passives'])
+    if 'medalEdits' in data:
+        changes = data['medalEdits']
+        allowed = {str(entry['id']) for entry in json.loads((SITE / 'medal/catalog.json').read_text(encoding='utf-8'))['entries']}
+        if (not isinstance(changes, dict) or not set(changes).issubset(allowed)
+                or any(type(flag) is not bool for flag in changes.values())
+                or not isinstance(profile.get('medals'), list)):
+            raise PublicError('보유 메달 정보를 확인해 주세요.')
+        owned = set(profile['medals'])
+        for key, flag in changes.items():
+            if flag:
+                owned.add(int(key))
+            else:
+                owned.discard(int(key))
+        result['medals'] = sorted(owned)
     if 'profileIcon' in data:
         icon = data['profileIcon']
         if icon is not None:

@@ -7,7 +7,7 @@
   const form=$('authForm'),submit=form.querySelector('button[type="submit"]');
   const unavailable=signup||access?'회원가입 서비스를 준비 중입니다.':'로그인 서비스를 준비 중입니다.';
   let busy=false,pending=false,emailEnabled=false;
-  let codeDeadline=0,codeTick,emailVerified=false;
+  let codeDeadline=0,codeTick,emailVerified=false,passwordEdited=false;
 
   function status(message,error=false){
     $('status').textContent=message;
@@ -57,16 +57,15 @@
     if(!response.ok)throw new Error(data.error||unavailable);return data;
   }
 
+  function validPassword(){
+    if($('password').value===$('confirmPassword').value)return true;
+    status('비밀번호가 일치하지 않습니다.',true);
+    $('confirmPassword').focus();
+    return false;
+  }
   async function sendCode(){
     if(busy||!emailEnabled||emailVerified)return;
-    if(!pending){
-      if(!form.reportValidity())return;
-      if($('password').value!==$('confirmPassword').value){
-        status('비밀번호가 일치하지 않습니다.',true);
-        $('confirmPassword').focus();
-        return;
-      }
-    }
+    if(!pending&&(!form.reportValidity()||!validPassword()))return;
     busy=true;
     updateButtons();
     const fields=['email','nickname','password','confirmPassword'].map($);
@@ -82,10 +81,6 @@
       $('emailCode').value='';
       $('emailCode').disabled=false;
       $('emailCode').required=true;
-      for(const id of ['password','confirmPassword']){
-        $(id).value='';
-        $(id).disabled=true;
-      }
       $('sendCode').textContent='재발송';
       if(seconds)status('이메일로 받은 인증코드를 입력해 주세요.');
       else status('인증코드가 만료되었습니다. 재발송해 주세요.',true);
@@ -93,13 +88,15 @@
       $('emailCode').focus();
     }catch(error){showError(error);}
     finally{
-      if(!pending)for(const input of fields)input.readOnly=false;
+      for(const input of fields)input.readOnly=pending&&input.type!=='password';
       busy=false;
       updateButtons();
     }
   }
   if(signup){
     $('sendCode').addEventListener('click',sendCode);
+    $('password').addEventListener('input',()=>{if(pending)passwordEdited=true;});
+    addEventListener('pagehide',()=>{$('password').value=$('confirmPassword').value='';});
     addEventListener('pageshow',updateCodeTimer);
     document.addEventListener('visibilitychange',updateCodeTimer);
   }
@@ -108,7 +105,9 @@
     event.preventDefault();
     if(busy||signup&&!pending)return;
     if(signup&&!emailVerified&&Date.now()>=codeDeadline){updateCodeTimer();return;}
+    if(signup&&!validPassword())return;
     busy=true;
+    if(signup)$('password').readOnly=$('confirmPassword').readOnly=true;
     updateButtons();
     status(access?'확인 중입니다.':signup?'회원가입 중입니다.':'로그인 중입니다.');
     try{
@@ -123,13 +122,15 @@
       }
       if(signup){
         const payload={username:$('username').value};
+        if(passwordEdited)payload.password=$('password').value;
         if(!emailVerified)payload.code=$('emailCode').value;
         await api('api/auth/verify-email',payload);
+        $('confirmPassword').value='';
       }else await api('api/auth/login',Object.fromEntries(new FormData(form)));
       $('password').value='';
       location.assign(new URL('mypage/',root));
     }catch(error){showError(error);if(access)$('password').focus();}
-    finally{busy=false;updateButtons();}
+    finally{if(signup)$('password').readOnly=$('confirmPassword').readOnly=false;busy=false;updateButtons();}
   });
 
   const bootstrapReady=api('api/bootstrap').then(boot=>{

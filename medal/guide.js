@@ -27,7 +27,7 @@
   document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTooltip();});
   document.addEventListener('scroll',hideTooltip,true);window.addEventListener('resize',hideTooltip);
 
-    function render(entries,{ownedIds=null}={}){
+    function render(entries,{ownedIds=null,onToggle=null}={}){
       hideTooltip();results.replaceChildren();
       let previousSection=null;
       for(const entry of entries){
@@ -36,7 +36,12 @@
         previousSection=section;
         const button=document.createElement('button');button.type='button';button.className='medal-card';button.dataset.medalId=entry.id;button.id=`${idPrefix}-${entry.id}`;if(ownedIds)button.dataset.owned=String(ownedIds.has(entry.id));button.setAttribute('aria-label',`${entry.name}${ownedIds&&!ownedIds.has(entry.id)?' · 미보유':''}`);button.setAttribute('aria-expanded','false');
         const icon=document.createElement('img');icon.src=entry.icon;icon.width=icon.height=112;icon.alt='';icon.loading='lazy';button.append(icon);
-        button.addEventListener('click',()=>toggleTooltip(button,entry));results.append(button);
+        if(onToggle){
+          button.removeAttribute('aria-expanded');
+          button.setAttribute('aria-pressed',button.dataset.owned);
+          button.addEventListener('click',()=>onToggle(button,entry));
+        }else button.addEventListener('click',()=>toggleTooltip(button,entry));
+        results.append(button);
       }
     }
     return Object.freeze({render,hide:hideTooltip});

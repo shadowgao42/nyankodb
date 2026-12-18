@@ -14,6 +14,21 @@ def _catalog(path, modified):
     text = Path(path).read_text(encoding='utf-8')
     return json.loads(text[text.index('{'):text.rindex('}') + 1])
 
+def inventory_groups(site):
+    """Use the same published IDs, order and fallback category as the item list."""
+    path = site / 'catalog.js'
+    catalog = _catalog(str(path), path.stat().st_mtime_ns)
+    rules = (site / 'item-list.js').read_text(encoding='utf-8')
+    categories, _ = json.JSONDecoder().raw_decode(rules.split('const categories = ', 1)[1])
+    entries = {}
+    for item in catalog['items']:
+        key = int(item['id'])
+        entries[key] = {'id': key, 'name': item['name'], 'icon': item.get('icon', ''),
+                        'href': item.get('href') or f'item/item{key:03d}.html'}
+    other = sorted(set(entries) - {key for _, ids in categories for key in (ids or [])})
+    return [{'label': label, 'items': [entries[key] for key in (other if ids is None else ids) if key in entries]}
+            for label, ids in categories]
+
 def known_units(site, forms=False):
     path = site / 'unit/catalog.js'
     entries = _catalog(str(path), path.stat().st_mtime_ns)['entries']

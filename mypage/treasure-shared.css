@@ -257,7 +257,7 @@
       box-shadow: var(--shadow);
     }
 
-    .treasure-settings summary,
+    .treasure-settings .account-panel-heading,
     .misc-settings summary {
       display: flex;
       align-items: center;
@@ -425,4 +425,4 @@
     }
 
 
-@media(max-width:660px){.treasure-settings summary{flex-wrap:wrap;padding-inline:15px}.treasure-panel{padding-inline:15px}.passive-cards{grid-template-columns:1fr}}
+@media(max-width:660px){.treasure-settings .account-panel-heading{flex-wrap:wrap;padding-inline:15px}.treasure-panel{padding-inline:15px}.passive-cards{grid-template-columns:1fr}}

@@ -137,8 +137,12 @@
       window.NyankoUnitPickerFilters.mount(filters,search,filtered=>{const hits=new Set(filtered.map(entry=>Number(entry.id)));matches=available.filter(entry=>hits.has(entry.id));rebuildPages();});
     },null,$('showUnownedUnits').checked?'#showUnownedUnits':'#addOwnedUnit');
   }
+  function inventoryAmount(item){
+    const value=account.inventory?.[String(item.id)];
+    return value===undefined&&!account.receivedAt&&!account.linkedAt?0:value;
+  }
   function inventoryEditor(item){
-    let input;const amount=account.inventory?.[String(item.id)];
+    let input;const amount=inventoryAmount(item);
     showEditor(item.name,root=>{const controls=el('div','owned-level-controls');root.append(controls);input=editorNumber(controls,'editorItemAmount','수량',Number.isInteger(amount)?amount:'',0,MAX_AMOUNT);},()=>{
       account.inventory||={};account.inventory[String(item.id)]=Number(input.value);renderInventory();
     },`#inventoryContent [data-item-id="${item.id}"]`);
@@ -220,7 +224,12 @@
     const pick=row=>({href:row.href,count:row.count,crown:row.crown,...(row.chapter===undefined?{}:{chapter:row.chapter}),...(row.cleared===undefined?{}:{cleared:row.cleared})});
     const originals=new Map((savedAccount.clearedStages||[]).map(row=>[stageIdentity(row),JSON.stringify(pick(row))]));
     const stageEdits=(account.clearedStages||[]).filter(row=>JSON.stringify(pick(row))!==originals.get(stageIdentity(row))).map(pick);
-    return {inventoryEdits,stageEdits,removedUnitIds:savedAccount.units.filter(unit=>!account.units.some(current=>current.id===unit.id)).map(unit=>unit.id),...(JSON.stringify(account.profileIcon)!==JSON.stringify(savedAccount.profileIcon)?{profileIcon:account.profileIcon??null}:{})};
+    const medalEdits={};
+    const originalMedals=ownedMedalIds(savedAccount),currentMedals=ownedMedalIds(account);
+    if(originalMedals&&currentMedals)for(const {id} of medalCatalog?.entries||[]){
+      if(originalMedals.has(id)!==currentMedals.has(id))medalEdits[id]=currentMedals.has(id);
+    }
+    return {inventoryEdits,stageEdits,...(Object.keys(medalEdits).length?{medalEdits}:{}),removedUnitIds:savedAccount.units.filter(unit=>!account.units.some(current=>current.id===unit.id)).map(unit=>unit.id),...(JSON.stringify(account.profileIcon)!==JSON.stringify(savedAccount.profileIcon)?{profileIcon:account.profileIcon??null}:{})};
   }
   function initEditor(){
     const dialog=$('profileEditor');$('editorCancel').addEventListener('click',()=>dialog.close());
@@ -267,11 +276,22 @@
   function renderMedals(){
     const root=$('ownedMedals'),ids=ownedMedalIds(account);medalGuide.render([]);
     $('ownedMedalCount').textContent=ids===null?'—':`${ids.size}개`;
-    $('showUnownedMedals').disabled=ids===null||!medalCatalog;
+    $('showUnownedMedals').closest('label').hidden=editing;
+    $('showUnownedMedals').disabled=editing||ids===null||!medalCatalog;
     if(ids===null){root.append(el('p','empty','메달 정보를 불러오지 못했습니다.'));return;}
     if(!medalCatalog){root.append(el('p','empty','메달 목록을 불러오지 못했습니다.'));return;}
-    const entries=medalCatalog.entries.filter(entry=>ids.has(entry.id)||$('showUnownedMedals').checked);
-    medalGuide.render(entries,{ownedIds:ids});
+    const entries=medalCatalog.entries.filter(entry=>editing||ids.has(entry.id)||$('showUnownedMedals').checked);
+    function toggleMedal(button,entry){
+      if(!editing||saving||linking)return;
+      const owned=!ids.has(entry.id);
+      if(owned)ids.add(entry.id);else ids.delete(entry.id);
+      account.medals=[...ids].sort((a,b)=>a-b);
+      button.dataset.owned=String(owned);
+      button.setAttribute('aria-pressed',String(owned));
+      button.setAttribute('aria-label',entry.name+(owned?'':' · 미보유'));
+      $('ownedMedalCount').textContent=$('profileMedalCount').textContent=ids.size+'개';
+    }
+    medalGuide.render(entries,{ownedIds:ids,onToggle:editing?toggleMedal:null});
     if(!entries.length)root.append(el('p','empty',ids.size?'메달 목록을 불러오지 못했습니다.':'보유 메달이 없습니다.'));
   }
   // The current unit calculator's collection percentage and formatting.
@@ -330,14 +350,16 @@
   function renderInventory(){
     const root=$('inventoryContent');root.replaceChildren();
     if(!account.inventory&&!editing){root.append(el('p','empty','아이템 정보를 불러오지 못했습니다.'));return;}
-    for(const group of metadata.inventoryGroups){
-      const section=el('section','item-section'),heading=el('div','item-section-heading'),grid=el('div','item-grid');section.setAttribute('aria-label',group.label);heading.append(el('h3','',group.label));
-      for(const item of group.items){
-        const amount=account.inventory?.[String(item.id)],quantity=Number.isInteger(amount)&&amount>=0?`${amount.toLocaleString('ko-KR')}개`:'미확인';
-        const card=el('a','item-card'),copy=el('span','item-copy');card.href='../'+item.href;card.setAttribute('aria-label',`${item.name}, ${quantity}`);card.dataset.itemId=item.id;
-        const icon=image('../'+item.icon,78,60);copy.append(el('span','item-name',item.name),el('span','item-identity',quantity));card.append(icon,copy);if(editing)editableLink(card,()=>inventoryEditor(item));grid.append(card);
-      }section.append(heading,grid);root.append(section);
-    }
+    const list=window.NyankoItemList;
+    const matches=list.entries.map(entry=>({entry,matchRank:0}));
+    root.append(list.render(matches,(card,item)=>{
+      const amount=inventoryAmount(item);
+      const quantity=Number.isInteger(amount)&&amount>=0?amount.toLocaleString('ko-KR')+'개':'미확인';
+      card.setAttribute('aria-label',item.name+', '+quantity);
+      card.dataset.itemId=item.id;
+      card.querySelector('.item-identity').textContent=quantity;
+      if(editing)editableLink(card,()=>inventoryEditor(item));
+    }));
   }
   function renderClearedStages(preserve=false){
     const controls=preserve?[...$('clearedStagesList').querySelectorAll('button[aria-expanded=true]')].map(b=>b.getAttribute('aria-controls')):[];
@@ -392,11 +414,7 @@
       },true);document.addEventListener('keydown',e=>{if(e.key==='Escape')tip.hidden=true;});
   }
   const panelKey='nyanko-db:mypage-panels:v1';
-  let panelStates={};
-  function savePanelStates(){
-    try{sessionStorage.setItem(panelKey,JSON.stringify(panelStates));}catch(_){}
-  }
-  function selectPanel(id,expand=true){
+  function selectPanel(id){
     const buttons=$('accountTabs').querySelectorAll('button[data-panel]');
     const selected=[...buttons].find(button=>button.dataset.panel===id)||buttons[0];
     for(const button of buttons){
@@ -404,33 +422,20 @@
       button.setAttribute('aria-pressed',String(active));
       $(button.dataset.panel).hidden=!active;
     }
-    if(expand){
-      const panel=$(selected.dataset.panel);
-      panel.open=true;
-      panelStates.active=panel.id;
-      panelStates[panel.id]=true;
-      savePanelStates();
-    }
+    try{sessionStorage.setItem(panelKey,JSON.stringify({active:selected.dataset.panel}));}catch(_){}
     medalGuide?.hide();
     $('accountTooltip').hidden=true;
   }
   function initPanels(){
     for(const [id,render] of [['showUnownedUnits',renderUnits],['showUnownedMedals',renderMedals]]){
-      const input=$(id),label=input.closest('label');label.addEventListener('click',event=>event.stopPropagation());label.addEventListener('keydown',event=>{if(event.key===' '||event.key==='Enter')event.stopPropagation();});input.addEventListener('change',()=>{if(account)render();});
+      $(id).addEventListener('change',()=>{if(account)render();});
     }
-    try{
-      const stored=JSON.parse(sessionStorage.getItem(panelKey));
-      if(stored&&typeof stored==='object'&&!Array.isArray(stored))panelStates=stored;
-    }catch(_){}
-    for(const details of document.querySelectorAll('.account-details')){
-      if(typeof panelStates[details.id]==='boolean')details.open=panelStates[details.id];
-      const update=()=>{details.querySelector('.treasure-toggle-label').textContent=details.open?'접기':'펼치기';};update();
-      details.addEventListener('toggle',()=>{update();panelStates[details.id]=details.open;savePanelStates();});
-    }
+    let active;
+    try{active=JSON.parse(sessionStorage.getItem(panelKey))?.active;}catch(_){}
     for(const button of $('accountTabs').querySelectorAll('button[data-panel]')){
       button.addEventListener('click',()=>selectPanel(button.dataset.panel));
     }
-    selectPanel(panelStates.active,false);
+    selectPanel(active);
   }
   function updateActions(){
     const linked=window.NyankoAccountDefaults.active();$('syncAccount').textContent=linked?'DB 연동 해제':'DB 연동';$('syncAccount').setAttribute('aria-pressed',String(linked));
@@ -438,7 +443,7 @@
     $('syncAccount').disabled=!account||editing||saving||linking;
     $('profileAvatar').disabled=!account||!editing||saving||linking;
     $('showUnownedUnits').disabled=!account;
-    $('showUnownedMedals').disabled=ownedMedalIds(account)===null||!medalCatalog;
+    $('showUnownedMedals').disabled=editing||ownedMedalIds(account)===null||!medalCatalog;
     document.body.dataset.editing=String(editing);$('editAccount').textContent=editing?'취소':'수정';$('editAccount').disabled=!account||saving||linking;$('saveAccount').disabled=!editing||saving;
     const transfer=$('linkForm');
     for(const input of transfer.elements)input.disabled=!!transfer.closest('[hidden]')||editing||saving||linking;
@@ -529,7 +534,7 @@
     await api('/api/bootstrap');
     initPanels();initEditing();initEditor();$('addClearedStage').addEventListener('click',addStageEditor);tooltips();[metadata,medalCatalog]=await Promise.all([fetch('account-metadata.json',{cache:'no-cache'}).then(r=>r.json()),fetch('../medal/catalog.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw new Error();return r.json();}).then(value=>{if(!Array.isArray(value.entries))throw new Error();return value;}).catch(()=>null)]);let data;
     try{data=await api('/api/account');}catch(e){finishLoading();if(e.status===401){location.replace('login.html');return;}throw e;}
-    finishLoading();$('accountView').hidden=false;status('status','');$('userName').textContent=`안녕하세요, ${data.user.username||data.user.nickname||'사용자'} 님.`;
+    finishLoading();$('accountView').hidden=false;status('status','');$('userName').textContent=`안녕하세요, ${data.user.nickname||data.user.username||'사용자'} 님.`;
     initAccountSettings(data.user);
     savedAccount=clone(data.account);renderAccount(clone(data.account),data.revision);updateActions();
     const form=$('linkForm');

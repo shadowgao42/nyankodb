@@ -62,9 +62,10 @@
 }
 #accountTabs button[data-panel="settingsPanel"] {margin-inline-start:auto}
 #accountTabs button[aria-pressed=true] {color:#fff; background:var(--accent); box-shadow:0 4px 12px rgba(255,91,45,.22)}
+.account-details .item-card:focus-visible {outline-offset:revert}
 #accountTabs button:focus-visible {outline:revert; outline-offset:revert}
 .account-details{margin-top:18px}
-.account-details summary:focus-visible{outline:2px solid var(--accent-2);outline-offset:-4px}
+.account-details.treasure-settings .account-panel-heading{cursor:default;-webkit-tap-highlight-color:transparent}
 .account-identity{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:12px 22px;margin:0;padding:18px 0}
 .account-identity dt{font-size:15px;font-weight:900}
 .account-identity dd{margin:0;overflow-wrap:anywhere}
