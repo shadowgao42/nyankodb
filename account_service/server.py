@@ -22,7 +22,6 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import Flask, abort, jsonify, make_response, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
-from werkzeug.security import check_password_hash
 from transport import request as https
 from profile_editing import apply_extras, inventory_groups, known_units, stage_rule
 
@@ -223,10 +222,6 @@ def availability():
     data = request.get_json()
     if not isinstance(data, dict) or data.get('field') not in ('username', 'nickname'):
         raise PublicError('확인할 항목을 선택해 주세요.')
-    if not decode_cookie('nyanko_signup_access', 'signup-access'):
-        if data['field'] != 'nickname':
-            raise PublicError('회원가입 비밀번호를 다시 입력해 주세요.', 403)
-        identity()
     value = data.get('value')
     taken = (member_lookup(username_value(value)) is not None if data['field']=='username'
              else nickname_taken(nickname_value(value)))
@@ -374,57 +369,23 @@ def login():
         raise PublicError('아이디 또는 비밀번호를 확인해 주세요.', 401)
     return login_response(data)
 
-def signup_access_hash():
-    # Keep the test password and its verifier out of the static site and Git.
-    configured = setting('SIGNUP_ACCESS_HASH')
-    if configured:
-        return configured
-    status, blob = api('/storage/v1/object/' + BUCKET + '/config/signup-access-v1.bin',
-                       admin=True, binary=True)
-    if status == 200:
-        return unseal(blob, 'signup-access-verifier-v1').decode('ascii')
-    raise PublicError('회원가입 서비스를 준비 중입니다.', 503)
-
-@app.post('/api/auth/signup-access')
-def signup_access():
-    limit(('signup-access', request.remote_addr), 8, 300)
-    payload = request.get_json()
-    password = payload.get('password') if isinstance(payload, dict) else None
-    if not isinstance(password, str) or not 1 <= len(password) <= 128 or not check_password_hash(signup_access_hash(), password):
-        raise PublicError('비밀번호가 일치하지 않습니다.', 403)
-    response = jsonify({'ok': True})
-    put_cookie(response, 'nyanko_signup_access', {}, 'signup-access', 1800)
-    return response
-
 @app.get('/mypage/signup.html')
 def signup_page():
-    if not decode_cookie('nyanko_signup_access', 'signup-access'):
-        return redirect('/mypage/working.html')
     return send_from_directory(SITE / 'account_service', 'signup.html', conditional=False)
 
 @app.before_request
 def protect_signup():
     if request.endpoint in ('signup', 'verify_email', 'resend_email'):
-        if not decode_cookie('nyanko_signup_access', 'signup-access'):
-            return jsonify({'signupAccessRequired': True, 'error': '회원가입 비밀번호를 다시 입력해 주세요.'}), 403
         if setting('EMAIL_CODE_ENABLED') != '1':
             raise PublicError('이메일 인증 준비 중입니다.', 503)
 
 SIGNUP_CODE_TTL = 600
-
-def ensure_signup_window(response):
-    now = int(time.time())
-    # A code requested late in the access window still gets the full ten minutes.
-    access = decode_cookie('nyanko_signup_access', 'signup-access')
-    if access and access['until'] < now + SIGNUP_CODE_TTL:
-        put_cookie(response, 'nyanko_signup_access', {}, 'signup-access', SIGNUP_CODE_TTL)
 
 def code_sent(pending):
     # Keep the pending identity for resends, with a separate server-side OTP deadline.
     now = int(time.time())
     response = jsonify({'ok': True, 'confirmationRequired': True, 'codeExpiresIn': SIGNUP_CODE_TTL})
     put_cookie(response, 'nyanko_signup', {**pending, 'code_until': now + SIGNUP_CODE_TTL}, 'signup', 1800)
-    ensure_signup_window(response)
     return response
 
 def code_expired():
@@ -492,7 +453,6 @@ def verify_email():
         response = jsonify({'error': message, 'emailVerified': True})
         retained = {key: tokens[key] for key in ['access_token', 'refresh_token', 'expires_in'] if key in tokens}
         put_cookie(response, 'nyanko_signup', {**pending, 'verified_tokens': retained}, 'signup', 600)
-        ensure_signup_window(response)
         return response, status_code
     if password is not None:
         # Only the verified owner's session can change the password. Never
@@ -518,7 +478,6 @@ def verify_email():
         return verified_error('가입 정보를 저장하지 못했습니다. 잠시 후 회원가입을 다시 눌러 주세요.', 502)
     response = login_response(tokens)
     response.delete_cookie('nyanko_signup', path='/')
-    response.delete_cookie('nyanko_signup_access', path='/')
     return response
 
 @app.post('/api/auth/resend-email')
@@ -786,7 +745,7 @@ def delete_account():
     # A refresh during identity() must not reissue a deleted session.
     request.__dict__.pop('refreshed_session', None)
     response = jsonify({'ok': True})
-    for name in (COOKIE, 'nyanko_signup', 'nyanko_signup_access', 'nyanko_oauth', 'nyanko_csrf'):
+    for name in (COOKIE, 'nyanko_signup', 'nyanko_oauth', 'nyanko_csrf'):
         response.delete_cookie(name, path='/')
     return response
 

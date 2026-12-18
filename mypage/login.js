@@ -1,11 +1,11 @@
-/* Shared by login, signup access and signup. */
+/* Shared by login and signup. */
 (() => {
   'use strict';
   const root=new URL('../',document.currentScript.src),$=id=>document.getElementById(id);
   const {view}=document.body.dataset;
-  const signup=view==='signup',access=view==='signup-access';
+  const signup=view==='signup';
   const form=$('authForm'),submit=form.querySelector('button[type="submit"]');
-  const unavailable=signup||access?'회원가입 서비스를 준비 중입니다.':'로그인 서비스를 준비 중입니다.';
+  const unavailable=signup?'회원가입 서비스를 준비 중입니다.':'로그인 서비스를 준비 중입니다.';
   let busy=false,pending=false,emailEnabled=false;
   let codeDeadline=0,codeTick,emailVerified=false,passwordEdited=false;
 
@@ -39,9 +39,6 @@
     const csrf=document.cookie.split('; ').find(value=>value.startsWith('nyanko_csrf='))?.split('=')[1]||'';
     const response=await fetch(new URL(path,root),{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(signup?30000:15000),headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:body?JSON.stringify(body):undefined});
     let data;try{data=await response.json();}catch(_){throw new Error(unavailable);}
-    if(signup&&response.status===403&&data.signupAccessRequired===true){
-      location.replace(new URL('mypage/working.html',root));
-    }
     if(signup&&data.emailVerified===true&&!response.ok){
       emailVerified=true;
       $('emailCode').value='';
@@ -149,17 +146,9 @@
     busy=true;
     if(signup)$('password').readOnly=$('confirmPassword').readOnly=true;
     updateButtons();
-    status(access?'확인 중입니다.':signup?'회원가입 중입니다.':'로그인 중입니다.');
+    status(signup?'회원가입 중입니다.':'로그인 중입니다.');
     try{
       await bootstrapReady;
-      if(access){
-        const input=$('password');
-        const request=api('api/auth/signup-access',{password:input.value});
-        input.value='';
-        await request;
-        location.replace(new URL('mypage/signup.html',root));
-        return;
-      }
       if(signup){
         if(!namesAvailable()){status('아이디와 닉네임을 확인해 주세요.',true);return;}
         const payload={username:$('username').value,nickname:$('nickname').value};
@@ -170,7 +159,7 @@
       }else await api('api/auth/login',Object.fromEntries(new FormData(form)));
       $('password').value='';
       location.assign(new URL('mypage/',root));
-    }catch(error){showError(error);if(access)$('password').focus();}
+    }catch(error){showError(error);}
     finally{if(signup)$('password').readOnly=$('confirmPassword').readOnly=false;busy=false;updateButtons();}
   });
 
