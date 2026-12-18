@@ -20,6 +20,7 @@ from uuid import UUID
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import Flask, abort, jsonify, make_response, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
+from werkzeug.security import check_password_hash
 from transport import request as https
 from profile_editing import apply_extras, known_units, stage_rule
 
@@ -163,7 +164,7 @@ def error(error):
 
 @app.get('/api/bootstrap')
 def bootstrap():
-    response = jsonify({'ok': True, 'googleEnabled': bool(setting('GOOGLE_ENABLED')),
+    response = jsonify({'ok': True, 'googleEnabled': setting('GOOGLE_ENABLED') == '1',
                         'emailCodeEnabled': setting('EMAIL_CODE_ENABLED') == '1'})
     if not request.cookies.get('nyanko_csrf'):
         response.set_cookie('nyanko_csrf', secrets.token_urlsafe(32), secure=ORIGIN.startswith('https:'), samesite='Strict', path='/')
@@ -216,6 +217,42 @@ def login():
         raise PublicError('아이디 또는 비밀번호를 확인해 주세요.', 401)
     return login_response(data)
 
+def signup_access_hash():
+    # Keep the test password and its verifier out of the static site and Git.
+    configured = setting('SIGNUP_ACCESS_HASH')
+    if configured:
+        return configured
+    status, blob = api('/storage/v1/object/' + BUCKET + '/config/signup-access-v1.bin',
+                       admin=True, binary=True)
+    if status == 200:
+        return unseal(blob, 'signup-access-verifier-v1').decode('ascii')
+    raise PublicError('회원가입 서비스를 준비 중입니다.', 503)
+
+@app.post('/api/auth/signup-access')
+def signup_access():
+    limit(('signup-access', request.remote_addr), 8, 300)
+    payload = request.get_json()
+    password = payload.get('password') if isinstance(payload, dict) else None
+    if not isinstance(password, str) or not 1 <= len(password) <= 128 or not check_password_hash(signup_access_hash(), password):
+        raise PublicError('비밀번호가 일치하지 않습니다.', 403)
+    response = jsonify({'ok': True})
+    put_cookie(response, 'nyanko_signup_access', {}, 'signup-access', 1800)
+    return response
+
+@app.get('/mypage/signup.html')
+def signup_page():
+    if not decode_cookie('nyanko_signup_access', 'signup-access'):
+        return redirect('/mypage/working.html')
+    return send_from_directory(SITE / 'account_service', 'signup.html', conditional=False)
+
+@app.before_request
+def protect_signup():
+    if request.endpoint in ('signup', 'verify_email', 'resend_email'):
+        if not decode_cookie('nyanko_signup_access', 'signup-access'):
+            return jsonify({'signupAccessRequired': True, 'error': '회원가입 비밀번호를 다시 입력해 주세요.'}), 403
+        if setting('EMAIL_CODE_ENABLED') != '1':
+            raise PublicError('이메일 인증 준비 중입니다.', 503)
+
 @app.post('/api/auth/signup')
 def signup():
     limit(('signup', request.remote_addr), 5, 3600)
@@ -229,8 +266,6 @@ def signup():
     email = email.strip()
     if not 2 <= len(nickname) <= 20 or len(password) < 8:
         raise PublicError('닉네임은 2~20자, 비밀번호는 8~128자로 입력해 주세요.')
-    if setting('EMAIL_CODE_ENABLED') != '1':
-        raise PublicError('이메일 인증 준비 중입니다.', 503)
     if member_lookup(username):
         raise PublicError('이미 사용 중인 아이디입니다.', 409)
     status, tokens = api('/auth/v1/signup?' + urlencode({'redirect_to': ORIGIN + '/mypage/login.html'}), 'POST',
@@ -244,6 +279,8 @@ def signup():
             raise PublicError('인증 메일 발송 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.', 429)
         raise PublicError('회원가입을 처리하지 못했습니다. 입력 내용과 이메일 수신함을 확인해 주세요.')
     user = tokens.get('user', tokens)
+    if user.get('identities') == []:
+        raise PublicError('가입할 수 없는 이메일입니다. 이미 가입하셨다면 로그인해 주세요.', 409)
     if 'access_token' in tokens or not user.get('id'):
         raise PublicError('이메일 인증 설정을 확인해 주세요.', 503)
     response = jsonify({'ok': True, 'confirmationRequired': True})
@@ -266,7 +303,7 @@ def verify_email():
         code = data.get('code', '')
         if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6,10}', code):
             raise PublicError('이메일로 받은 인증코드를 입력해 주세요.')
-        status, tokens = api('/auth/v1/verify', 'POST', {'type': 'signup', 'email': pending['email'], 'token': code})
+        status, tokens = api('/auth/v1/verify', 'POST', {'type': 'email', 'email': pending['email'], 'token': code})
         if status != 200 or not tokens.get('access_token'):
             raise PublicError('인증코드가 올바르지 않거나 만료되었습니다.')
     status, user = api('/auth/v1/user', token=tokens['access_token'])
@@ -287,13 +324,12 @@ def verify_email():
         return verified_error('가입 정보를 저장하지 못했습니다. 잠시 후 회원가입을 다시 눌러 주세요.', 502)
     response = login_response(tokens)
     response.delete_cookie('nyanko_signup', path='/')
+    response.delete_cookie('nyanko_signup_access', path='/')
     return response
 
 @app.post('/api/auth/resend-email')
 def resend_email():
     limit(('resend', request.remote_addr), 1, 60)
-    if setting('EMAIL_CODE_ENABLED') != '1':
-        raise PublicError('이메일 인증 준비 중입니다.', 503)
     pending = decode_cookie('nyanko_signup', 'signup')
     if not pending:
         raise PublicError('인증 요청이 만료되었습니다. 다시 가입해 주세요.')
@@ -315,7 +351,7 @@ def logout():
 
 @app.get('/api/auth/google')
 def google():
-    if not setting('GOOGLE_ENABLED'):
+    if setting('GOOGLE_ENABLED') != '1':
         raise PublicError('Google 로그인 준비 중입니다.', 503)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -588,7 +624,8 @@ def link():
 def static(path='index.html'):
     if path.endswith('/'):
         path += 'index.html'
-    if any(part.startswith('.') for part in path.split('/')) or path.startswith(('supabase/', 'api/')):
+    path = path.replace('\\', '/').lstrip('/')
+    if any(part.startswith('.') for part in path.split('/')) or path.lower().startswith(('supabase/', 'api/', 'account_service/')):
         abort(404)
     return send_from_directory(SITE, path)
 

@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": ".",
+  "env": { "EMAIL_CODE_ENABLED": "1" },
   "functions": {
     "api/index.py": {
       "maxDuration": 180,
@@ -30,7 +31,7 @@
     },
     {
       "source": "/mypage/signup.html",
-      "destination": "/mypage/working.html"
+      "destination": "/api/index"
     }
   ],
   "redirects": [

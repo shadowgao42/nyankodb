@@ -1,0 +1,24 @@
+/* One viewport-sized copy of the home background, independent of body height and zoom.
+   The embedded event documents show their parent page through a transparent canvas. */
+html:not(.event-embedded) body {
+  background: transparent;
+}
+
+html:not(.event-embedded)::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Keep home’s pattern scale even on pages with different content zoom.
+     Viewport units keep the origin stable when a scrollbar appears. */
+  --home-zoom: .7;
+  zoom: var(--home-zoom);
+  width: calc(100vw / var(--home-zoom));
+  height: calc(100vh / var(--home-zoom));
+  background:
+    radial-gradient(circle at 18% 0%, rgba(255, 74, 32, .18), transparent 30rem),
+    repeating-linear-gradient(45deg, transparent 0 70px, rgba(255,255,255,.03) 71px 72px),
+    linear-gradient(180deg, #10151d 0%, #080b10 62%);
+}

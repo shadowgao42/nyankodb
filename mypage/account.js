@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const $ = id => document.getElementById(id), view = document.body.dataset.view;
+  const $ = id => document.getElementById(id);
   let metadata, medalCatalog, account, savedAccount, revision, editing=false, saving=false, linking=false, activeStory=0;
   const clone = value => structuredClone(value);
   function finishLoading(){const loader=$('accountLoading');if(loader)loader.hidden=true;}
@@ -268,7 +268,7 @@
     const root=$('ownedMedals'),ids=ownedMedalIds(account);medalGuide.render([]);
     $('ownedMedalCount').textContent=ids===null?'—':`${ids.size}개`;
     $('showUnownedMedals').disabled=ids===null||!medalCatalog;
-    if(ids===null){root.append(el('p','empty','메달 정보를 불러오려면 계정을 다시 연동해 주세요.'));return;}
+    if(ids===null){root.append(el('p','empty','메달 정보를 불러오지 못했습니다.'));return;}
     if(!medalCatalog){root.append(el('p','empty','메달 목록을 불러오지 못했습니다.'));return;}
     const entries=medalCatalog.entries.filter(entry=>ids.has(entry.id)||$('showUnownedMedals').checked);
     medalGuide.render(entries,{ownedIds:ids});
@@ -311,7 +311,7 @@
   }
   function renderPassives(){
     const root=$('passiveContent');root.replaceChildren();
-    if(account.passives?.length!==10){root.append(el('p','empty','패시브를 불러오려면 계정을 다시 연동해 주세요.'));return;}
+    if(account.passives?.length!==10){root.append(el('p','empty','패시브 정보를 불러오지 못했습니다.'));return;}
     const cards=el('div','passive-cards');root.append(cards);
     for(const definition of metadata.passives){
       const p=account.passives.find(value=>value.id===definition.id);if(!p)continue;
@@ -329,7 +329,7 @@
   }
   function renderInventory(){
     const root=$('inventoryContent');root.replaceChildren();
-    if(!account.inventory&&!editing){root.append(el('p','empty','아이템 정보를 불러오려면 계정을 다시 연동해 주세요.'));return;}
+    if(!account.inventory&&!editing){root.append(el('p','empty','아이템 정보를 불러오지 못했습니다.'));return;}
     for(const group of metadata.inventoryGroups){
       const section=el('section','item-section'),heading=el('div','item-section-heading'),grid=el('div','item-grid');section.setAttribute('aria-label',group.label);heading.append(el('h3','',group.label));
       for(const item of group.items){
@@ -343,7 +343,7 @@
     const controls=preserve?[...$('clearedStagesList').querySelectorAll('button[aria-expanded=true]')].map(b=>b.getAttribute('aria-controls')):[];
     $('addClearedStage').hidden=!editing;
     const root=$('clearedStagesList'),count=$('clearedStagesCount');root.replaceChildren();count.textContent='';
-    if(!Array.isArray(account.clearedStages)){root.append(el('p','empty-results','스테이지 정보를 불러오려면 계정을 다시 연동해 주세요.'));return;}
+    if(!Array.isArray(account.clearedStages)){root.append(el('p','empty-results','스테이지 정보를 불러오지 못했습니다.'));return;}
     const records=new Map();
     for(const row of account.clearedStages){
       if(!editing&&!(Number.isSafeInteger(row.count)&&row.count>0)&&row.cleared!==true)continue;
@@ -391,16 +391,46 @@
         });
       },true);document.addEventListener('keydown',e=>{if(e.key==='Escape')tip.hidden=true;});
   }
+  const panelKey='nyanko-db:mypage-panels:v1';
+  let panelStates={};
+  function savePanelStates(){
+    try{sessionStorage.setItem(panelKey,JSON.stringify(panelStates));}catch(_){}
+  }
+  function selectPanel(id,expand=true){
+    const buttons=$('accountTabs').querySelectorAll('button[data-panel]');
+    const selected=[...buttons].find(button=>button.dataset.panel===id)||buttons[0];
+    for(const button of buttons){
+      const active=button===selected;
+      button.setAttribute('aria-pressed',String(active));
+      $(button.dataset.panel).hidden=!active;
+    }
+    if(expand){
+      const panel=$(selected.dataset.panel);
+      panel.open=true;
+      panelStates.active=panel.id;
+      panelStates[panel.id]=true;
+      savePanelStates();
+    }
+    medalGuide?.hide();
+    $('accountTooltip').hidden=true;
+  }
   function initPanels(){
     for(const [id,render] of [['showUnownedUnits',renderUnits],['showUnownedMedals',renderMedals]]){
       const input=$(id),label=input.closest('label');label.addEventListener('click',event=>event.stopPropagation());label.addEventListener('keydown',event=>{if(event.key===' '||event.key==='Enter')event.stopPropagation();});input.addEventListener('change',()=>{if(account)render();});
     }
-    const key='nyanko-db:mypage-panels:v1';let states={};try{states=JSON.parse(sessionStorage.getItem(key))||{};}catch(_){}
+    try{
+      const stored=JSON.parse(sessionStorage.getItem(panelKey));
+      if(stored&&typeof stored==='object'&&!Array.isArray(stored))panelStates=stored;
+    }catch(_){}
     for(const details of document.querySelectorAll('.account-details')){
-      if(typeof states[details.id]==='boolean')details.open=states[details.id];
+      if(typeof panelStates[details.id]==='boolean')details.open=panelStates[details.id];
       const update=()=>{details.querySelector('.treasure-toggle-label').textContent=details.open?'접기':'펼치기';};update();
-      details.addEventListener('toggle',()=>{update();states[details.id]=details.open;try{sessionStorage.setItem(key,JSON.stringify(states));}catch(_){}});
+      details.addEventListener('toggle',()=>{update();panelStates[details.id]=details.open;savePanelStates();});
     }
+    for(const button of $('accountTabs').querySelectorAll('button[data-panel]')){
+      button.addEventListener('click',()=>selectPanel(button.dataset.panel));
+    }
+    selectPanel(panelStates.active,false);
   }
   function updateActions(){
     const linked=window.NyankoAccountDefaults.active();$('syncAccount').textContent=linked?'DB 연동 해제':'DB 연동';$('syncAccount').setAttribute('aria-pressed',String(linked));
@@ -409,13 +439,14 @@
     $('showUnownedUnits').disabled=!account;
     $('showUnownedMedals').disabled=ownedMedalIds(account)===null||!medalCatalog;
     document.body.dataset.editing=String(editing);$('editAccount').textContent=editing?'취소':'수정';$('editAccount').disabled=!account||saving||linking;$('saveAccount').disabled=!editing||saving;
-    for(const input of $('linkForm').elements)input.disabled=editing||saving||linking;
+    const transfer=$('linkForm');
+    for(const input of transfer.elements)input.disabled=!!transfer.closest('[hidden]')||editing||saving||linking;
     $('saveYes').disabled=$('saveNo').disabled=saving;syncAllGoldButton();syncPassiveMaxButton();
   }
   function beginEditing(){
-    if(!editing&&account.passives?.length!==10){status('editStatus','패시브를 불러오려면 계정을 다시 연동해 주세요.',true);return;}
+    if(!editing&&account.passives?.length!==10){status('editStatus','패시브 정보를 불러오지 못했습니다.',true);return;}
     editing=!editing;account=clone(savedAccount);renderAccount(account);status('editStatus','');updateActions();
-    if(editing)for(const details of document.querySelectorAll('#ownedPanel,#passivePanel,#treasurePanel,#inventoryPanel,#medalsPanel,#clearedStagesPanel'))details.open=true;
+    if(editing)selectPanel($('accountTabs').querySelector('[aria-pressed=true]').dataset.panel);
   }
   function initEditing(){
     $('profileAvatar').addEventListener('click',()=>{if(account&&editing&&!saving&&!linking)profileIconEditor();});
@@ -429,7 +460,7 @@
     addEventListener('nyanko-account-defaults-changed',updateActions);
     const dialog=$('saveConfirmation');$('profileForm').addEventListener('submit',e=>e.preventDefault());
     $('editAccount').addEventListener('click',beginEditing);
-    $('saveAccount').addEventListener('click',()=>{if(!editing||saving)return;const invalid=[...$('profileForm').querySelectorAll('input')].find(input=>!input.checkValidity());if(invalid){invalid.closest('details').open=true;invalid.reportValidity();return;}status('saveError','');dialog.showModal();$('saveNo').focus();});
+    $('saveAccount').addEventListener('click',()=>{if(!editing||saving)return;const invalid=[...$('profileForm').querySelectorAll('input')].find(input=>!input.checkValidity());if(invalid){selectPanel(invalid.closest('.account-details').id);invalid.reportValidity();return;}status('saveError','');dialog.showModal();$('saveNo').focus();});
     $('saveNo').addEventListener('click',()=>{if(!saving)dialog.close();});dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
     dialog.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const buttons=[...dialog.querySelectorAll('button:not(:disabled)')],first=buttons[0],last=buttons.at(-1);if(!first){e.preventDefault();dialog.focus();}else if(e.shiftKey&&(document.activeElement===first||document.activeElement===dialog)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===dialog)){e.preventDefault();first.focus();}});
     dialog.addEventListener('close',()=>{($('saveAccount').disabled?$('editAccount'):$('saveAccount')).focus();});
@@ -449,34 +480,15 @@
   }
 
   async function start(){
-    if(view==='account'&&await window.NyankoAuthReady===false){finishLoading();location.replace('login.html');return;}
-    const boot=await api('/api/bootstrap');
-    if(view!=='account'){$('googleLogin').disabled=!boot.googleEnabled;$('googleNote').hidden=boot.googleEnabled;$('googleLogin').addEventListener('click',()=>location.assign('/api/auth/google'));
-      let pending=false,authBusy=false;
-      if(view==='signup'&&!boot.emailCodeEnabled){$('sendCode').disabled=true;status('status','이메일 인증 준비 중입니다.');}
-      if(view==='signup')$('sendCode').addEventListener('click',async()=>{
-        if(authBusy)return;
-        const form=$('authForm'),b=$('sendCode');
-        if(!pending){if(!form.reportValidity())return;if($('password').value!==$('confirmPassword').value){status('status','비밀번호가 일치하지 않습니다.',true);return;}}
-        authBusy=true;b.disabled=true;$('signupSubmit').disabled=true;status('status','인증코드를 발송하고 있습니다.');
-        try{await api(pending?'/api/auth/resend-email':'/api/auth/signup',pending?{}:Object.fromEntries(new FormData(form)));
-          pending=true;$('codeField').hidden=false;$('emailCode').required=true;
-          for(const id of ['email','nickname'])$(id).readOnly=true;
-          for(const id of ['password','confirmPassword']){$(id).value='';$(id).disabled=true;}
-          b.textContent='재발송';status('status','이메일로 받은 인증코드를 입력해 주세요.');$('emailCode').focus();
-        }catch(err){status('status',err.message,true);}finally{authBusy=false;b.disabled=false;$('signupSubmit').disabled=!pending;}
-      });
-      $('authForm').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,b=form.querySelector('button[type=submit]');
-        if(authBusy)return;
-        if(view==='signup'&&!pending){status('status','이메일 인증코드를 먼저 발송해 주세요.',true);return;}
-        authBusy=true;b.disabled=true;if(view==='signup')$('sendCode').disabled=true;status('status',view==='signup'?'회원가입 중입니다.':'로그인 중입니다.');
-        try{await api(view==='signup'?'/api/auth/verify-email':'/api/auth/login',view==='signup'?{username:$('username').value,code:$('emailCode').value}:Object.fromEntries(new FormData(form)));$('password').value='';location.assign('/mypage/');}
-        catch(err){status('status',err.message,true);}finally{authBusy=false;b.disabled=false;if(view==='signup')$('sendCode').disabled=false;}});return;}
+    if(await window.NyankoAuthReady===false){finishLoading();location.replace('login.html');return;}
+    await api('/api/bootstrap');
     initPanels();initEditing();initEditor();$('addClearedStage').addEventListener('click',addStageEditor);tooltips();[metadata,medalCatalog]=await Promise.all([fetch('account-metadata.json',{cache:'no-cache'}).then(r=>r.json()),fetch('../medal/catalog.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw new Error();return r.json();}).then(value=>{if(!Array.isArray(value.entries))throw new Error();return value;}).catch(()=>null)]);let data;
     try{data=await api('/api/account');}catch(e){finishLoading();if(e.status===401){location.replace('login.html');return;}throw e;}
     finishLoading();$('accountView').hidden=false;status('status','');$('userName').textContent=`안녕하세요, ${data.user.username||data.user.nickname||'사용자'} 님.`;
     savedAccount=clone(data.account);renderAccount(clone(data.account),data.revision);updateActions();
-    const form=$('linkForm'),clearTransfer=()=>form.reset();addEventListener('pagehide',clearTransfer);clearTransfer();
+    const form=$('linkForm');
+    if(form.closest('[hidden]'))return;
+    const clearTransfer=()=>form.reset();addEventListener('pagehide',clearTransfer);clearTransfer();
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(linking||editing||saving)return;
       let payload={code:$('transferCode').value,pin:$('transferPin').value};clearTransfer();linking=true;updateActions();status('linkStatus','게임 계정 데이터를 불러오고 있습니다.');
