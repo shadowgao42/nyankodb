@@ -175,7 +175,8 @@
         slot.id=matching.find(v=>v.gradeId===slot.gradeId)?.id??null;
         const equipped=slot.id!==null;
         slot.preview.classList.toggle('empty',!equipped);
-        slot.preview.replaceChildren(equipped?image('../img/orb/'+(30000+slot.id)+'.png',72,72):'＋');
+        if (equipped) slot.preview.replaceChildren(image('../img/orb/' + (30000 + slot.id) + '.png', 72, 72));
+        else slot.preview.replaceChildren();
         slot.state.textContent=equipped?'장착':attr?'선택 중':'미장착';
         slot.state.classList.toggle('active',equipped);
       }
@@ -370,7 +371,18 @@
       const controls=[...dialog.querySelectorAll('input,button,select,textarea,a[href],[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length),first=controls[0],last=controls.at(-1);
       if(!first){event.preventDefault();dialog.focus();}else if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog)){event.preventDefault();last.focus();}else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===dialog)){event.preventDefault();first.focus();}
     },true);
-    dialog.addEventListener('close',()=>{if(dialog.open)return;editorController?.abort();editorController=null;$('accountTooltip').hidden=true;document.body.append($('accountTooltip'));editorSequence++;editorApply=null;$('editorContent').replaceChildren();(document.querySelector(editorFocus)||$('editAccount')).focus({preventScroll:true});});
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      editorController?.abort();
+      editorController = null;
+      $('accountTooltip').hidden = true;
+      document.body.append($('accountTooltip'));
+      editorSequence++;
+      editorApply = null;
+      $('editorContent').replaceChildren();
+      const target = document.querySelector(editorFocus) || $('editAccount');
+      target.focus({preventScroll: !target.matches('#ownedUnits .nyancombo-member')});
+    });
   }
 
   function ownedTalentLevel(unit, talent) {
@@ -380,7 +392,7 @@
     return Number.isInteger(level) && level >= 0 && level <= talent.maxLevel ? level : 0;
   }
 
-  function appendOwnedSummary(entry, unit) {
+  function appendOwnedSummary(entry, link, portrait, unit) {
     const spec = metadata.unitBuilds?.units[unit.id];
     if (!spec) return;
     const summary = el('div', 'owned-summary');
@@ -401,28 +413,25 @@
       }
       summary.append(line);
     }
-    const slots = el('span', 'summary-orbs');
-    slots.setAttribute('aria-hidden', 'true');
+    const orbs = el('span', 'owned-orbs');
+    orbs.setAttribute('aria-hidden', 'true');
     const options = metadata.unitBuilds.orbs;
     for (let index = 0; index < spec.slots; index++) {
       const id = unit.build?.orbs[index];
       const item = Number.isInteger(id) && options.items.find(orb => orb.id === id);
-      const slot = el('span', 'summary-orb');
       const label = (index + 1) + '번 구슬 · ';
-      if (item) {
-        const attr = options.attributes.find(row => row.id === item.attributeId);
-        const effect = options.contents.find(row => row.id === item.contentId);
-        const grade = options.grades.find(row => row.id === item.gradeId);
-        details.push(label + attr.label + ' ' + effect.label + ' ' + grade.label);
-        slot.append(image('../img/orb/' + (30000 + id) + '.png', 25, 25));
-      } else {
+      if (!item) {
         details.push(label + '미장착');
-        slot.classList.add('empty-slot');
+        continue;
       }
-      slots.append(slot);
+      const attr = options.attributes.find(row => row.id === item.attributeId);
+      const effect = options.contents.find(row => row.id === item.contentId);
+      const grade = options.grades.find(row => row.id === item.gradeId);
+      details.push(label + attr.label + ' ' + effect.label + ' ' + grade.label);
+      orbs.append(image('../img/orb/' + (30000 + id) + '.png', 29, 29));
     }
-    if (slots.childElementCount) summary.append(slots);
-    summary.setAttribute('aria-label', entry.querySelector('.nyancombo-member').dataset.tooltip + ' · ' + details.join(', '));
+    if (orbs.childElementCount) portrait.append(orbs);
+    summary.setAttribute('aria-label', link.dataset.tooltip + ' · ' + details.join(', '));
     entry.append(summary);
   }
 
@@ -452,12 +461,26 @@
         link.href=`../unit/unit${String(unit.id).padStart(3,'0')}.html?${params}`;
       }link.dataset.tooltip=selected.name;link.setAttribute('aria-label',`${selected.name} · ${selected.form}단${missing?' · 미보유':''}`);
       entry.append(link,el('p','owned-level',missing?'미보유':`Lv.${unit.level}${unit.plus?'+'+unit.plus:''}`));
-      if (showBuilds && !missing) appendOwnedSummary(entry, unit);
+      if (showBuilds && !missing) appendOwnedSummary(entry, link, frame, unit);
       if(editing){link.type='button';link.addEventListener('click',()=>missing?unitEditor(clone(savedAccount.units.find(value=>value.id===unit.id)||{id:unit.id,level:1,plus:0,highestForm:1,raw:{currentForm:0,unlockedForms:0,fourthForm:0},talents:[]}),true):unitEditor(unit));}groups.get(rarity).append(entry);
     }
     root.classList.add('required-unit-groups');
     for(const rarity of [...groups.keys()].sort((a,b)=>catalog.rarities.indexOf(a)-catalog.rarities.indexOf(b)))root.append(raritySection(rarity,groups.get(rarity)));
-    if(editing&&!showUnowned){const row=el('div','nyancombo-members'),entry=el('div','owned-entry'),button=el('button','nyancombo-member'),frame=el('span','nyancombo-member-image');button.id='addOwnedUnit';button.type='button';button.setAttribute('aria-label','캐릭터 추가');frame.append(el('span','unit-add-plus','+'));button.append(frame);button.addEventListener('click',addUnitEditor);entry.append(button);row.append(entry);root.append(row);}
+    if (editing && !showUnowned) {
+      const row = el('div', 'nyancombo-members');
+      const entry = el('div', 'owned-entry');
+      const button = el('button', 'nyancombo-member');
+      const frame = el('span', 'nyancombo-member-image');
+      button.id = 'addOwnedUnit';
+      button.type = 'button';
+      button.setAttribute('aria-label', '캐릭터 추가');
+      frame.append(el('span', 'unit-add-plus', '+'));
+      button.append(frame);
+      button.addEventListener('click', addUnitEditor);
+      entry.append(button);
+      row.append(entry);
+      root.prepend(row);
+    }
     if(!groups.size&&!editing)root.append(el('p','empty collection-empty','보유 캐릭터가 없습니다.'));$('ownedCount').textContent=`${account.units.filter(unit=>!summonedUnitIds.has(unit.id)).length}종`;
   }
   function renderMedals(){

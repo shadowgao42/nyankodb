@@ -401,14 +401,20 @@ body[data-view="signup"] .grecaptcha-badge{visibility:hidden}
     }
 
 .editor-build .orb-preview.empty {
-      display: grid;
-      place-items: center;
-      border: 1px dashed #465266;
-      border-radius: 50%;
-      color: #748298;
-      font-size: 22px;
-      font-weight: 900;
-    }
+  padding: 0;
+  border: 1px dashed #465266;
+  color: #748298;
+}
+.editor-build .orb-preview.empty::before,
+.editor-build .orb-preview.empty::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: currentColor;
+}
+.editor-build .orb-preview.empty::before { width: 18px; height: 2px; }
+.editor-build .orb-preview.empty::after { width: 2px; height: 18px; }
 .editor-build .orb-slot-copy {
       min-width: 0;
     }
@@ -511,12 +517,14 @@ body[data-view="signup"] .grecaptcha-badge{visibility:hidden}
     grid-row: 2;
   }
 }
+#ownedUnits .owned-entry,
+#ownedUnits .nyancombo-member { min-width: 84px; }
 #ownedUnits.show-unit-builds .owned-entry { width: 96px; }
 #ownedUnits.show-unit-builds .nyancombo-member { margin-inline: auto; }
 #ownedUnits.show-unit-builds .required-unit-rarity-group .owned-entry {
   display: grid;
-  /* Reserve two 20px talent rows, 27px for orbs, two gaps and outer margins. */
-  grid-template-rows: auto auto 84px;
+  /* Reserve two 20px talent rows with one gap and outer margins. */
+  grid-template-rows: auto auto 54px;
   justify-items: center;
 }
 #ownedUnits .owned-summary {
@@ -538,31 +546,21 @@ body[data-view="signup"] .grecaptcha-badge{visibility:hidden}
   color: #ffe36c;
 }
 #ownedUnits .summary-line.ultra { color: #ff6874; }
-#ownedUnits .summary-orbs {
+#ownedUnits.show-unit-builds .nyancombo-member-image { position: relative; }
+#ownedUnits .owned-orbs {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
   display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 4px;
-  margin-top: auto;
-  padding-top: 2px;
+  gap: 2px;
+  pointer-events: none;
 }
-#ownedUnits .summary-orb {
-  display: grid;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-}
-#ownedUnits .summary-orb img {
-  display: block;
-  image-rendering: pixelated;
-}
-#ownedUnits .summary-orb.empty-slot::before {
-  content: "";
-  width: 20px;
-  height: 20px;
-  border: 1px dashed #465266;
+#ownedUnits .owned-orbs img {
+  width: 28.5px;
+  height: 28.5px;
   border-radius: 50%;
-  background: rgba(255,255,255,.035);
+  background: #0b1017;
+  image-rendering: pixelated;
 }
 #ownedUnits .summary-line {
   width: 96px;
