@@ -115,6 +115,16 @@ def resolve_name(kind: str, gid: int, region: str, catalog: dict, cache: dict) -
     return known or cache[key], cache[key]
 
 
+def rare_banner(catalog: dict, region: str, gid: int) -> dict | None:
+    local = catalog["regions"][region]
+    option = local["tables"]["R"]["options"].get(str(gid), {})
+    raw = int(option.get("imgID", -1))
+    image = gid if raw < 0 else raw
+    filename = f"gatya_bnr{image}.png"
+    banner = local.get("rareBanners", {}).get(filename) or catalog["banners"].get(filename)
+    return dict(banner, imageId=image, rawImageId=raw) if banner else None
+
+
 def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict) -> dict:
     local = catalog["regions"][region]
     events, banners, display_names, names, resolved_names = [], {}, {}, {}, {}
@@ -170,10 +180,7 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict) 
                         if bonus in ids:
                             raise ValueError
                         event["bonus"] = dict(id=bonus, name=unit_name(bonus, region, catalog))
-                    raw_image = int(option.get("imgID", -1))
-                    image_id = gid if raw_image < 0 else raw_image
-                    banner = catalog["banners"].get(f"gatya_bnr{image_id}.png")
-                    banners[str(gid)] = dict(banner, imageId=image_id, rawImageId=raw_image) if banner else None
+                    banners[str(gid)] = rare_banner(catalog, region, gid)
                     display_names[str(gid)] = display_name
                 else:
                     event["type"] = "normal" if kind == "N" else "event"

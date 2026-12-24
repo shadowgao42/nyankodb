@@ -164,6 +164,9 @@ def retain_history(feed, histories):
         merge_stage(result, histories, cutoff)
     else:
         merge_events(result, histories, kind, cutoff)
+    if kind == "sale":
+        from update_sale_schedule import restore_missing_rewards
+        restore_missing_rewards(result)
     if kind == "gacha":
         # Archived banner assets are fallbacks; fresh assets always win.
         for history in histories:
@@ -172,6 +175,19 @@ def retain_history(feed, histories):
                     destination = result.setdefault("assets", {}).setdefault(field, {})
                     for key, value in values.items():
                         destination.setdefault(key, deepcopy(value))
+        # Old schedules can predate a regional banner or contain an explicit null.
+        from update_gacha_schedule import CATALOG, rare_banner
+        banners = result.get("assets", {}).get("banners", {})
+        if banners:
+            catalog = json.loads(CATALOG.read_text("utf-8"))
+            local = catalog["regions"][result["region"]]
+            for gid in banners:
+                if not gid.isdecimal():
+                    continue
+                banner = rare_banner(catalog, result["region"], int(gid))
+                if banner and (not banners[gid] or
+                               f"gatya_bnr{banner['imageId']}.png" in local.get("rareBanners", {})):
+                    banners[gid] = banner
         discounts = result.get("discounts")
         if isinstance(discounts, dict):
             markers = discounts.setdefault("events", [])

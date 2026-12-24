@@ -9,12 +9,12 @@ import os
 from pathlib import Path
 import re
 
+from build_sale_catalog import grant_template
 from update_stage_schedule import KST, REGIONS, ScheduleError, expand_windows, fetch_sale, iso, parse_sale
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / ".github/sale-catalog.json"
 GACHA_CATALOG = ROOT / ".github/gacha-catalog.json"
-GRANT_ITEMS = {**{i: i for i in range(6)}, 200: 22, 201: 6, 202: 20, 203: 21, 220: 105}
 
 
 def plain(value: str) -> str:
@@ -56,6 +56,39 @@ def parse_items(content: bytes) -> list[dict]:
         raise ScheduleError("Invalid official item.tsv; previous sale feed preserved") from error
 
 
+def restore_missing_rewards(feed: dict) -> None:
+    """Fill only unresolved entries, retaining their original dates and quantities."""
+    pending = [e for e in feed.get("events", []) if e.get("metadataMissing") and e.get("kind") == "reward"]
+    if not pending:
+        return
+    region = feed["region"]
+    catalog = json.loads(CATALOG.read_text("utf-8"))["regions"]
+    local = catalog[region]
+    items = json.loads(GACHA_CATALOG.read_text("utf-8"))
+    for event in pending:
+        server = event["itemId"]
+        pack = local["packs"].get(str(server))
+        stamp = local["stamps"].get(str(server))
+        if pack:
+            title = catalog["kr"]["packs"].get(str(server), pack)["name"]
+            event.update(kind="pack", name=title, variants=pack["variants"], banner=pack["banner"], everyday=False)
+            event.pop("rewards", None)
+        elif stamp:
+            event.update(kind="stamp", days=stamp["days"])
+            if event["name"] == str(server) and stamp.get("name"):
+                event["name"] = stamp["name"]
+            event.pop("rewards", None)
+        else:
+            rewards = event.get("rewards", [])
+            reward = grant_template(local, items, region, server)
+            if not reward or len(rewards) != 1 or rewards[0].get("quantity", 0) <= 0:
+                continue
+            event["rewards"] = [dict(reward, quantity=rewards[0]["quantity"])]
+            if event["name"] == str(server):
+                event["name"] = reward["name"]
+        event.pop("metadataMissing", None)
+
+
 def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict,
               items: dict, korean_content: bytes | None = None) -> dict:
     records = parse_items(content)
@@ -72,7 +105,7 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict,
             continue
         pack = local["packs"].get(str(item))
         stamp = local["stamps"].get(str(item))
-        game_item = GRANT_ITEMS.get(item)
+        game_item = grant_template(local, items, region, item) if not pack and not stamp else None
         kind = "pack" if pack else "stamp" if stamp else "reward"
         missing_metadata = ((800 <= item < 900 and not pack)
                             or ((900 <= item < 1000 or 35000 <= item < 36000) and not stamp)
@@ -88,7 +121,7 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict,
         elif stamp:
             name = stamp_names.get(item) or catalog["regions"]["kr"]["stamps"].get(str(item), {}).get("name") or record["title"] or "로그인 스탬프"
         elif game_item is not None:
-            name = titles.get((record["categoryId"], item, record["amount"])) or record["title"] or items["regions"]["kr"]["items"][str(game_item)]["name"]
+            name = titles.get((record["categoryId"], item, record["amount"])) or record["title"] or game_item["name"]
         elif missing_metadata:
             name = record["title"] or str(item)
         else:
@@ -111,10 +144,7 @@ def make_feed(content: bytes, region: str, fetched_at: datetime, catalog: dict,
         elif stamp:
             event["days"] = stamp["days"]
         elif game_item is not None:
-            reward = dict(items["regions"]["kr"]["items"][str(game_item)])
-            reward.pop("rarity", None)
-            reward["quantity"] = record["amount"]
-            event["rewards"] = [reward]
+            event["rewards"] = [dict(game_item, quantity=record["amount"])]
         elif missing_metadata:
             event.update(metadataMissing=True, rewards=[dict(kind="item", id=item, name=str(item),
                          quantity=record["amount"], icon=None, href=None, metadataMissing=True)])

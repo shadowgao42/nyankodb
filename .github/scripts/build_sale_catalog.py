@@ -42,6 +42,48 @@ def reward(category: int, item: int, quantity: int, region: str, catalog: dict) 
     return value
 
 
+def grant_index(root: Path, region: str, items: dict, native: dict, site: Path) -> dict:
+    """Index server grants by the native SeverID, never by the display item number."""
+    source = root / "DataLocal/Gatyaitembuy.csv"
+    ids, extra = {}, {}
+    for item, row in enumerate(csv.DictReader(read_text(source).splitlines())):
+        server = int(row["SeverID"])
+        if server < 0:
+            continue
+        key = str(server)
+        if key in ids:
+            raise ValueError(f"Duplicate grant server ID {region}:{server}")
+        ids[key] = item
+        existing = items.get(str(item))
+        if existing:
+            missing = {field: None for field in ("icon", "href") if existing.get(field)
+                       and not (site / existing[field].removeprefix("../")).is_file()}
+            if missing:
+                extra[str(item)] = missing
+            continue
+        name = next((native[r][item] for r in ("kr", region)
+                     if item < len(native[r]) and native[r][item]), "")
+        if not name:
+            raise ValueError(f"Unnamed grant item {region}:{item}")
+        icon, href = f"img/r/{item}.png", f"item/item{item:03}.html"
+        extra[str(item)] = dict(kind="item", id=item, name=name, isExperience=item == 6,
+            icon="../" + icon if (site / icon).is_file() else None,
+            href="../" + href if (site / href).is_file() else None)
+    return dict(grantItemIds=ids, grantExtras=extra)
+
+
+def grant_template(local: dict, items: dict, region: str, server: int) -> dict | None:
+    item = local["grantItemIds"].get(str(server))
+    if item is None:
+        return None
+    key = str(item)
+    value = dict(items["regions"][region]["items"].get(key, {}))
+    value.update(local["grantExtras"].get(key, {}))
+    value.pop("rarity", None)
+    value["name"] = items["regions"]["kr"]["items"].get(key, {}).get("name") or value["name"]
+    return value
+
+
 def make_catalog(roots: dict[str, Path], gacha: dict, labels: dict, asset_root: Path) -> dict:
     texts = {region: localized(root) for region, root in roots.items()}
     native_items = {}
@@ -49,6 +91,8 @@ def make_catalog(roots: dict[str, Path], gacha: dict, labels: dict, asset_root: 
         native_items[region] = [line.split("|", 1)[0] if "|" in line else next(csv.reader([line]))[0]
                                 for line in read_text(root / "resLocal/GatyaitemName.csv").splitlines()]
     site = asset_root.parent.parent
+    grants = {r: grant_index(root, r, gacha["regions"][r]["items"], native_items, site)
+              for r, root in roots.items()}
     for region in roots:
         for item, local_name in enumerate(native_items[region]):
             if str(item) in gacha["regions"][region]["items"]:
@@ -132,8 +176,8 @@ def make_catalog(roots: dict[str, Path], gacha: dict, labels: dict, asset_root: 
             if pos != len(values):
                 raise ValueError("Invalid login reward payload")
             stamps[str(values[0])] = dict(id=values[0], name=labels.get(str(values[0])), nativeHeader=values[:7], days=days)
-        output["regions"][region] = dict(gameVersion=gacha["regions"][region]["gameVersion"], packs=packs, stamps=stamps,
-            sourceSHA256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (pack_file, stamp_file, root / "resLocal/localizable.tsv", root / "resLocal/GatyaitemName.csv")})
+        output["regions"][region] = dict(gameVersion=gacha["regions"][region]["gameVersion"], packs=packs, stamps=stamps, **grants[region],
+            sourceSHA256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (pack_file, stamp_file, root / "DataLocal/Gatyaitembuy.csv", root / "resLocal/localizable.tsv", root / "resLocal/GatyaitemName.csv")})
     return output
 
 
